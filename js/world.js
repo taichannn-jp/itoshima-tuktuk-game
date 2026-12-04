@@ -79,6 +79,98 @@ function roadTangent(s, i) {
   let tx = b.x - a.x, tz = b.z - a.z; const l = Math.hypot(tx, tz) || 1; return [tx / l, tz / l];
 }
 
+// レースコース専用リボン（一定幅の帯メッシュ＋急カーブ誘導看板）
+export function createCourseRibbonMesh(course, sharedMat = null) {
+  let c = course;
+  if (typeof c === 'string') c = G.getCourse(c);
+  if (!c) c = G.COURSES.maebara;
+  const samples = c.samples || [];
+  const count = samples.length;
+  const hw = (c.width || G.COURSE_WIDTH) / 2;
+  const off = 0.30; // 既存ROADS(最大~0.26)の上に確実に載せる
+  const P = [], UV = [], IDX = [];
+
+  for (let i = 0; i < count; i++) {
+    const s = samples[i];
+    const prev = samples[(i - 1 + count) % count];
+    const next = samples[(i + 1) % count];
+    let tx = next.x - prev.x, tz = next.z - prev.z;
+    const len = Math.hypot(tx, tz) || 1;
+    tx /= len; tz /= len;
+    const nx = -tz, nz = tx;
+
+    const lx = s.x - nx * hw, lz = s.z - nz * hw;
+    const rx = s.x + nx * hw, rz = s.z + nz * hw;
+    const lh = G.groundH(lx, lz) + off;
+    const rh = G.groundH(rx, rz) + off;
+    const v = s.s / 16.0;
+    P.push(lx, lh, lz); UV.push(0, v);
+    P.push(rx, rh, rz); UV.push(1, v);
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      IDX.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  if (count > 2) {
+    const last = (count - 1) * 2;
+    IDX.push(last, 0, last + 1, last + 1, 0, 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+  geo.setIndex(IDX);
+  geo.computeVertexNormals();
+  const nn = geo.attributes.normal;
+  for (let i = 0; i < nn.count; i++) if (nn.getY(i) < 0) nn.setXYZ(i, -nn.getX(i), -nn.getY(i), -nn.getZ(i));
+
+  const mat = sharedMat || lam({
+    map: X.courseRibbonTex(),
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = `course_ribbon_${c.id}`;
+  mesh.receiveShadow = true;
+
+  // 急カーブ外側に誘導矢印看板を配置
+  const postGeo = new THREE.CylinderGeometry(0.12, 0.14, 2.6, 6);
+  postGeo.translate(0, 1.3, 0);
+  const postMat = lam({ color: 0x333333 });
+  const arrowGeo = new THREE.PlaneGeometry(2.6, 1.3);
+  const arrowMat = new THREE.MeshBasicMaterial({ map: X.arrowSignTex(), side: THREE.DoubleSide });
+  let lastSignS = -100;
+  for (let i = 0; i < count; i += 2) {
+    const s = samples[i];
+    if (Math.abs(s.s - lastSignS) < 55) continue;
+    const prev = samples[(i - 2 + count) % count];
+    const next = samples[(i + 2) % count];
+    const a1 = Math.atan2(s.x - prev.x, s.z - prev.z);
+    const a2 = Math.atan2(next.x - s.x, next.z - s.z);
+    let diff = a2 - a1;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (Math.abs(diff) < 0.24) continue;
+    lastSignS = s.s;
+    const dir = Math.sign(diff);
+    const side = -dir;
+    const sx = s.x + s.nx * (hw + 2.0) * side;
+    const sz = s.z + s.nz * (hw + 2.0) * side;
+    const sy = G.groundH(sx, sz);
+    const grp = new THREE.Group();
+    grp.position.set(sx, sy, sz);
+    grp.rotation.y = Math.atan2(s.tx, s.tz) + (side > 0 ? 0.35 : -0.35);
+    const post = new THREE.Mesh(postGeo, postMat);
+    const board = new THREE.Mesh(arrowGeo, arrowMat);
+    board.position.y = 2.0;
+    if (dir < 0) board.rotation.y = Math.PI;
+    grp.add(post, board);
+    mesh.add(grp);
+  }
+  return mesh;
+}
+
 export function buildWorld(scene, renderer) {
   G.buildHeights();
   // 端をなだらかに海面下へ（世界の縁を隠す）
@@ -203,6 +295,23 @@ export function buildWorld(scene, renderer) {
     const nn = g.attributes.normal; for (let i = 0; i < nn.count; i++) if (nn.getY(i) < 0) nn.setXYZ(i, -nn.getX(i), -nn.getY(i), -nn.getZ(i));
     const m = lam({ map: asph, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     const road = new THREE.Mesh(g, m); road.receiveShadow = true; scene.add(road);
+
+    // ---------- レース専用コースリボン（4コース、初期非表示） ----------
+    const ribbonMat = lam({
+      map: X.courseRibbonTex(),
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
+      side: THREE.DoubleSide,
+    });
+    const courseRibbons = {};
+    for (const c of G.COURSE_LIST) {
+      const rb = createCourseRibbonMesh(c, ribbonMat);
+      rb.visible = false;
+      scene.add(rb);
+      courseRibbons[c.id] = rb;
+    }
+    world.courseRibbons = courseRibbons;
   }
   // 速度バンプ
   {
@@ -571,6 +680,84 @@ export function buildWorld(scene, renderer) {
       scene.add(bd);
       world.spots.push({ ...s, y: base, beam, ring, collected: false, beamM, ringM });
     }
+  }
+
+  // ---------- レース用スタート/フィニッシュゲート ＆ チェッカーライン ----------
+  {
+    const clGeo = new THREE.PlaneGeometry(G.COURSE_WIDTH, 3.2);
+    clGeo.rotateX(-Math.PI / 2);
+    const clMat = lam({ map: X.checkerTex(), polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
+    const checkerLine = new THREE.Mesh(clGeo, clMat);
+    checkerLine.receiveShadow = true;
+    checkerLine.visible = false;
+    scene.add(checkerLine);
+
+    const gateGroup = new THREE.Group();
+    const trussM = lam({ color: 0xdddddd });
+    const gateOff = 8.4;
+    const postG = new THREE.BoxGeometry(0.65, 8.2, 0.65);
+    const pL = new THREE.Mesh(postG, trussM); pL.position.set(-gateOff, 4.1, 0); pL.castShadow = true;
+    const pR = new THREE.Mesh(postG, trussM); pR.position.set(gateOff, 4.1, 0); pR.castShadow = true;
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(gateOff * 2 + 0.7, 1.1, 1.1), trussM);
+    topBeam.position.set(0, 7.9, 0); topBeam.castShadow = true;
+
+    const bcv = document.createElement('canvas'); bcv.width = 512; bcv.height = 128;
+    const bx = bcv.getContext('2d');
+    bx.fillStyle = '#d9363e'; bx.fillRect(0, 0, 512, 128);
+    bx.fillStyle = '#ffffff'; bx.font = '900 36px sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
+    bx.fillText('ITOSHIMA GRAND PRIX', 256, 42);
+    bx.font = 'bold 24px sans-serif'; bx.fillStyle = '#ffd666';
+    bx.fillText('START / FINISH', 256, 92);
+    const bTex = new THREE.CanvasTexture(bcv); bTex.colorSpace = THREE.SRGBColorSpace;
+    const bMat = lam({ map: bTex });
+    const bannerGeo = new THREE.PlaneGeometry(11.5, 1.9);
+    const banner = new THREE.Mesh(bannerGeo, bMat); banner.position.set(0, 6.4, 0.58);
+    const bannerBack = new THREE.Mesh(bannerGeo, bMat); bannerBack.position.set(0, 6.4, -0.58); bannerBack.rotation.y = Math.PI;
+
+    const sigGroup = new THREE.Group(); sigGroup.position.set(0, 5.0, 0);
+    sigGroup.add(new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.1, 0.45), lam({ color: 0x111111 })));
+    const lights = [];
+    for (let i = 0; i < 4; i++) {
+      const col = i === 3 ? 0x00e676 : 0xff1744;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10), new THREE.MeshBasicMaterial({ color: 0x333333 }));
+      bulb.position.set(-2.1 + i * 1.4, 0, 0.25);
+      sigGroup.add(bulb);
+      lights.push({ bulb, onColor: col, offColor: 0x333333 });
+    }
+    gateGroup.add(pL, pR, topBeam, banner, bannerBack, sigGroup);
+    gateGroup.visible = false;
+    scene.add(gateGroup);
+
+    world.startGate = { gateGroup, checkerLine, lights };
+    world.setStampMarkersVisible = (vis) => {
+      for (const sp of world.spots) {
+        if (sp.beam) sp.beam.visible = vis;
+        if (sp.ring) sp.ring.visible = vis;
+      }
+    };
+    world.setCourseMode = (courseId) => {
+      const isRace = Boolean(courseId);
+      for (const [id, rb] of Object.entries(world.courseRibbons || {})) {
+        rb.visible = isRace && id === courseId;
+      }
+      if (isRace) {
+        const c = G.getCourse(courseId);
+        const s0 = c.samples[0];
+        const th = Math.atan2(s0.tx, s0.tz);
+        const s0H = G.groundH(s0.x, s0.z);
+        checkerLine.position.set(s0.x, s0H + 0.32, s0.z);
+        checkerLine.rotation.y = th;
+        checkerLine.visible = true;
+        gateGroup.position.set(s0.x, s0H, s0.z);
+        gateGroup.rotation.y = th;
+        gateGroup.visible = true;
+        world.setStampMarkersVisible(false);
+      } else {
+        checkerLine.visible = false;
+        gateGroup.visible = false;
+        world.setStampMarkersVisible(true);
+      }
+    };
   }
 
   // 夕日の反射きらめき・マーカー演出

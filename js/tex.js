@@ -323,3 +323,105 @@ export function stationTex() {
   x.fillStyle = '#fff'; x.beginPath(); x.arc(W / 2, 100, 0, 0, 7); x.fill();
   return T(c);
 }
+
+// ==========================================
+// レース用テクスチャ（糸島カート参照実装から移植）
+// ==========================================
+export function bodyCustomTex({
+  primary = '#12b5a8',
+  stripe1 = '#ff4f8b',
+  stripe2 = '#ffd23f',
+  accent = '#ffffff',
+  num = '1',
+  name = 'ITOSHIMA',
+} = {}) {
+  const W = 512, H = 256, c = cv(W, H), x = c.getContext('2d');
+  x.fillStyle = primary; x.fillRect(0, 0, W, H);
+  x.fillStyle = stripe1; x.fillRect(0, 145, W, 28);
+  x.fillStyle = stripe2; x.fillRect(0, 178, W, 16);
+  x.fillStyle = accent; x.fillRect(0, 198, W, 8);
+  for (const cx of [120, 392]) {
+    x.fillStyle = '#ffffff'; x.beginPath(); x.arc(cx, 80, 42, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = '#222222'; x.lineWidth = 4; x.stroke();
+    x.fillStyle = '#111111'; x.font = '900 52px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(num, cx, 83);
+  }
+  x.fillStyle = accent; x.font = 'bold 26px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(name, W / 2, 38);
+  const cw = 16, ch = 8;
+  for (let i = 0; i < W; i += cw) {
+    x.fillStyle = (Math.floor(i / cw) % 2 === 0) ? '#ffffff' : '#111111';
+    x.fillRect(i, 212, cw, ch);
+  }
+  const r = rng(num.charCodeAt(0) + 17);
+  for (let k = 0; k < 1200; k++) {
+    x.fillStyle = `rgba(255,255,255,${r() * 0.05})`;
+    x.fillRect(r() * W, r() * H, 2, 2);
+  }
+  return T(c);
+}
+
+export function courseRibbonTex() {
+  const W = 256, H = 512, c = cv(W, H), x = c.getContext('2d'), r = rng(42);
+  x.fillStyle = '#26282e';
+  x.fillRect(0, 0, W, H);
+  const im = x.getImageData(0, 0, W, H);
+  const f = tileField(256, 8, 3);
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      const k = (j * W + i) * 4;
+      const n = (r() - 0.5) * 20 + (f[(j % 256) * 256 + i] - 0.5) * 24;
+      im.data[k] = clamp(im.data[k] + n, 0, 255);
+      im.data[k + 1] = clamp(im.data[k + 1] + n, 0, 255);
+      im.data[k + 2] = clamp(im.data[k + 2] + n * 1.08, 0, 255);
+    }
+  }
+  x.putImageData(im, 0, 0);
+  for (const cx of [80, 176]) {
+    const g = x.createLinearGradient(cx - 28, 0, cx + 28, 0);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.5, 'rgba(10,10,14,0.25)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(cx - 28, 0, 56, H);
+  }
+  x.fillStyle = '#ffffff';
+  x.fillRect(4, 0, 14, H);
+  x.fillRect(W - 18, 0, 14, H);
+  const kerbH = 32;
+  for (let j = 0; j < H; j += kerbH) {
+    const isRed = (Math.floor(j / kerbH) % 2 === 0);
+    x.fillStyle = isRed ? '#e53935' : '#ffffff';
+    x.fillRect(0, j, 4, kerbH);
+    x.fillRect(W - 4, j, 4, kerbH);
+  }
+  x.fillStyle = 'rgba(255,230,90,0.8)';
+  const dashH = 48, totalH = 80;
+  for (let j = 0; j < H; j += totalH) x.fillRect(W / 2 - 2, j, 4, dashH);
+  const t = T(c, { rep: [1, 1] });
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+export function checkerTex() {
+  const W = 256, H = 64, c = cv(W, H), x = c.getContext('2d');
+  const sz = 16;
+  for (let i = 0; i < W; i += sz) {
+    for (let j = 0; j < H; j += sz) {
+      x.fillStyle = ((i / sz + j / sz) % 2 === 0) ? '#ffffff' : '#141414';
+      x.fillRect(i, j, sz, sz);
+    }
+  }
+  return T(c);
+}
+
+export function arrowSignTex() {
+  const W = 256, H = 128, c = cv(W, H), x = c.getContext('2d');
+  x.fillStyle = '#ffd666'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#111111'; x.lineWidth = 8; x.strokeRect(4, 4, W - 8, H - 8);
+  x.fillStyle = '#111111'; x.font = '900 84px sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('▶▶▶', W / 2, H / 2);
+  return T(c);
+}
