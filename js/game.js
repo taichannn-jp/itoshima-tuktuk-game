@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import * as G from './geo.js';
 import * as X from './tex.js';
 import { buildWorld, collide } from './world.js';
-import { RaceManager, createTukTukModel, angDiff } from './race.js';
+import { RaceManager, createTukTukModel, angDiff, RACER_CONFIGS } from './race.js';
 import { CommentaryManager, COMMENTARY_MODES } from './commentary.js';
 import { SPEAKERS } from './commentaryPatterns.js';
+import { OnlineManager, ONLINE_STATUS } from './online.js';
 
 const $ = (id) => document.getElementById(id);
 const { groundH, nearestRoad, landD, SPOTS, START, SIZE, X0, Z0, ROADS, clamp, lerp } = G;
@@ -64,7 +65,14 @@ async function main() {
     charcoalSizzle: () => thump(5),
     rockThud: () => playTone(95, 0.28, 'sine', 0.26),
     vegeCrunch: () => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => setTimeout(() => playTone(f, 0.18, 'triangle', 0.16), i * 50)),
+    horn: () => playHorn(),
   };
+
+  function silenceEngine() {
+    if (audio.g && audio.ac) {
+      audio.g.gain.setTargetAtTime(0, audio.ac.currentTime, 0.04);
+    }
+  }
 
   function resumeAudio() {
     if (audio.ac && audio.ac.state === 'suspended') audio.ac.resume().catch(() => {});
@@ -153,6 +161,42 @@ async function main() {
     });
   }
 
+  let hornCount = 0;
+  let hornAnimTimer = null;
+  function playHorn(emitNet = true) {
+    hornCount += 1;
+    initAudio();
+    if (audio.ac && !S.mute) {
+      const t = audio.ac.currentTime;
+      [0, 0.15].forEach((off, idx) => {
+        const dur = idx === 0 ? 0.1 : 0.18;
+        [440, 554.37].forEach((fr) => {
+          const o = audio.ac.createOscillator(), g = audio.ac.createGain();
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(fr, t + off);
+          g.gain.setValueAtTime(0.0001, t + off);
+          g.gain.exponentialRampToValueAtTime(0.18, t + off + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + off + dur);
+          o.connect(g); g.connect(audio.master);
+          o.start(t + off); o.stop(t + off + dur + 0.03);
+        });
+      });
+    }
+    const hb = $('set-horn');
+    if (hb) {
+      hb.classList.add('horn-active');
+      hb.textContent = '📣 プップー！';
+      if (hornAnimTimer) clearTimeout(hornAnimTimer);
+      hornAnimTimer = setTimeout(() => {
+        hb.classList.remove('horn-active');
+        hb.textContent = '📣 ホーン';
+      }, 450);
+    }
+    if (emitNet && race.onlineMode === 'guest') {
+      online.sendToHost({ type: 'HORN' });
+    }
+  }
+
   // ---------- フリードライブ用トゥクトゥクモデル ----------
   const freeCarModel = createTukTukModel({
     isAI: false, useDefaultTex: true, primary: '#ffd23f',
@@ -190,6 +234,7 @@ async function main() {
 
   // ---------- 状態 ----------
   const MODE_KEY = 'itoshima-ctrl-mode';
+  const ONLINE_NAME_KEY = 'itoshima-online-name';
   const TOUR_CFG = {
     fullSteerPx: 80,
     maxAnchorOffsetPx: 105,
@@ -205,8 +250,11 @@ async function main() {
   let ctrlMode = (savedMode === 'tour' || savedMode === 'button') ? savedMode : (isTouchDevice() ? 'tour' : 'button');
 
   let playMode = 'race'; // 'race' (初期表示) | 'freedrive'
-  let screenState = 'title'; // 'title' | 'course_select' | 'playing'
+  let screenState = 'title'; // 'title' | 'course_select' | 'online' | 'playing'
   let selectedCourseId = 'maebara';
+  let onlineView = 'entry'; // 'entry' | 'lobby'
+  let onlineBannerTimer = null;
+  let onlineBusy = false;
 
   const S = {
     x: START.x, z: START.z, y: 0, vy: 0, h: START.heading, vx: 0, vz: 0,
@@ -258,25 +306,53 @@ async function main() {
   };
   respawn(true);
 
-  // ---------- 入力（キーボード + マルチタッチ + ツアー風ドラッグ） ----------
+  // ---------- 入力（キーボード + マルチタッチ + ドラッグ操舵） ----------
   const CAM_NAMES = ['追従', 'ハンドル視点', '俯瞰'];
-  const CAM_SHORT = ['📷 追従', '📷 ハンドル', '📷 俯瞰'];
   const touchInput = { left: false, right: false, gas: false, brake: false, hb: false };
   let itemUsePending = false;
+  let settingsOpen = false;
   const clearTouchFns = [];
+
+  const syncSettingsUI = () => {
+    if ($('set-cam')) $('set-cam').textContent = `📷 カメラ: ${CAM_NAMES[S.camMode]}`;
+    if ($('set-mute')) $('set-mute').textContent = S.mute ? '🔇 サウンド: オフ' : '🔊 サウンド: オン';
+    if ($('set-course-select')) {
+      $('set-course-select').style.display = (playMode === 'race' && !race.onlineMode) ? '' : 'none';
+    }
+    if ($('set-title')) {
+      $('set-title').textContent = race.onlineMode ? '🚪 オンライン退出' : '🏠 タイトルへ戻る';
+    }
+    const cMode = commentary.getMode();
+    document.querySelectorAll('#set-comm-switch .set-seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.comm === cMode);
+    });
+    document.querySelectorAll('#set-mode-switch .set-seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === ctrlMode);
+    });
+  };
+
+  const openSettings = () => {
+    if (screenState !== 'playing' || (playMode === 'race' && race.state === 'OPENING')) return;
+    settingsOpen = true;
+    clearTouchInputs();
+    syncSettingsUI();
+    if ($('settings-modal')) $('settings-modal').style.display = 'flex';
+  };
+
+  const closeSettings = () => {
+    settingsOpen = false;
+    if ($('settings-modal')) $('settings-modal').style.display = 'none';
+  };
 
   const cycleCam = () => {
     S.camMode = (S.camMode + 1) % 3;
     $('camname').textContent = CAM_NAMES[S.camMode];
-    if ($('btn-cam')) $('btn-cam').textContent = CAM_SHORT[S.camMode];
+    syncSettingsUI();
   };
   const toggleMute = () => {
     S.mute = !S.mute;
     if (audio.master) audio.master.gain.value = S.mute ? 0 : 0.5;
-    if ($('btn-mute')) {
-      $('btn-mute').textContent = S.mute ? '🔇' : '🔊';
-      $('btn-mute').classList.toggle('muted', S.mute);
-    }
+    syncSettingsUI();
   };
   const clearTouchInputs = () => {
     clearTouchFns.forEach((fn) => fn());
@@ -307,18 +383,14 @@ async function main() {
     const desk = document.querySelector('#start .keys-desktop');
     const mob = document.querySelector('#start .keys-mobile');
     if (ctrlMode === 'tour') {
-      if (desk) desk.innerHTML = '自動アクセル（<kbd>S</kbd>/▼でブレーキ・後退）<br>画面ドラッグ または <kbd>A</kbd><kbd>D</kbd>/◀▶：ハンドル　<kbd>Space</kbd>：ドリフト<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰';
-      if (mob) mob.innerHTML = '画面を左右にドラッグ：ハンドル（長めで自動ドリフト）<br>自動アクセルで前進　右下 ▼：ブレーキ／後退<br>左下 ITEM枠タップ：アイテム使用';
+      if (desk) desk.innerHTML = '自動アクセル（<kbd>S</kbd>/▼でブレーキ・後退）<br>画面ドラッグ または <kbd>A</kbd><kbd>D</kbd>/◀▶：ハンドル　<kbd>Space</kbd>：ドリフト<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>H</kbd>：ホーン';
+      if (mob) mob.innerHTML = '画面を左右にドラッグ：ハンドル（長めで自動ドリフト）<br>自動アクセルで前進　右下 ▼：ブレーキ／後退<br>左下 ITEM：アイテム使用　右上 ⚙：設定（カメラ・復帰・操作切替）';
     } else {
-      if (desk) desk.innerHTML = '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印キー：運転　<kbd>Space</kbd>：ドリフト（解放でミニターボ）<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>M</kbd>：音';
-      if (mob) mob.innerHTML = '左下 ◀ ▶：ハンドル　右下 ▲：アクセル　▼：ブレーキ<br>DRIFT：ドリフト　ITEM枠タップ：アイテム使用<br>右上 📷 / ↩ / 🔊 / 🎙️ / 🎮：各種切替';
+      if (desk) desk.innerHTML = '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印：運転　<kbd>Space</kbd>：ドリフト（解放でミニターボ）<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>H</kbd>：ホーン　<kbd>M</kbd>：音';
+      if (mob) mob.innerHTML = '左下 ◀ ▶：ハンドル　右下 ▲：アクセル　▼：ブレーキ<br>DRIFT：ドリフト　ITEM枠タップ：アイテム使用<br>右上 ⚙：設定（カメラ・復帰・ホーン・実況・操作切替）';
     }
     if ($('item-key')) {
       $('item-key').innerHTML = isTouchDevice() ? 'タップで使用' : '<kbd>Shift</kbd>/<kbd>L</kbd>';
-    }
-    const cta = $('btn-start-primary');
-    if (cta) {
-      cta.textContent = playMode === 'race' ? '🏁 コース選択へ ▶' : '🧭 フリードライブ開始 ▶';
     }
   }
 
@@ -327,11 +399,6 @@ async function main() {
     S.playMode = playMode;
     document.body.classList.toggle('play-race', playMode === 'race');
     document.body.classList.toggle('play-freedrive', playMode === 'freedrive');
-    document.querySelectorAll('#play-mode-switch .mode-opt').forEach((btn) => {
-      const on = btn.dataset.play === playMode;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
     updateControlTexts();
   }
 
@@ -348,10 +415,7 @@ async function main() {
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    if ($('btn-mode')) {
-      $('btn-mode').textContent = ctrlMode === 'tour' ? '🌀 ツアー風' : '🎮 ボタン';
-      $('btn-mode').classList.toggle('tour-on', ctrlMode === 'tour');
-    }
+    syncSettingsUI();
     updateControlTexts();
   }
 
@@ -406,7 +470,7 @@ async function main() {
     });
   }
 
-  // ---------- 実況 UI 同期（最大2件・一定時間で自動消去） ----------
+  // ---------- 実況 UI 同期（最大2件・一定時間で自動消去・見切れなし） ----------
   function renderCommentaryFeed() {
     const wrapEl = $('commentary-feed-wrap');
     const linesEl = $('commentary-lines');
@@ -434,24 +498,23 @@ async function main() {
       div.appendChild(inner);
       linesEl.appendChild(div);
     });
+
+    // 画面高の25%を超えないよう、2件表示時のみ古い1件を外す（全文表示は絶対に切らない）
+    if (wrapEl && linesEl.children.length > 1) {
+      const maxH = window.innerHeight * 0.25;
+      if (wrapEl.getBoundingClientRect().height > maxH && linesEl.firstElementChild) {
+        linesEl.firstElementChild.remove();
+      }
+    }
   }
 
   function syncCommentaryUI() {
     const mode = commentary.getMode();
-    const labels = {
-      [COMMENTARY_MODES.TEXT]: '🎙️ テキスト',
-      [COMMENTARY_MODES.VOICE]: '🗣️ 音声ON',
-      [COMMENTARY_MODES.OFF]: '🔇 実況OFF',
-    };
     const statusLabels = {
       [COMMENTARY_MODES.TEXT]: 'テキスト実況',
       [COMMENTARY_MODES.VOICE]: 'テキスト＋音声',
       [COMMENTARY_MODES.OFF]: 'オフ',
     };
-    if ($('btn-comm')) {
-      $('btn-comm').textContent = labels[mode] || '🎙️ テキスト';
-      $('btn-comm').classList.toggle('muted', mode === COMMENTARY_MODES.OFF);
-    }
     if ($('commentary-status-text')) {
       $('commentary-status-text').textContent = statusLabels[mode] || 'テキスト実況';
     }
@@ -461,6 +524,500 @@ async function main() {
     document.querySelectorAll('#cs-comm-switch .comm-opt').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.comm === mode);
     });
+    document.querySelectorAll('#ol-comm-switch .set-seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.comm === mode);
+    });
+    syncSettingsUI();
+  }
+
+  // ---------- オンライン対戦（P2P） ----------
+  const racerLabelEls = [];
+  const tmpLabelVec = new THREE.Vector3();
+  if ($('racer-name-labels')) {
+    for (let i = 0; i < RACER_CONFIGS.length; i++) {
+      const el = document.createElement('div');
+      el.className = 'racer-name-tag';
+      el.innerHTML = `<span class="racer-name-dot"></span><span class="racer-name-text"></span>`;
+      $('racer-name-labels').appendChild(el);
+      racerLabelEls.push(el);
+    }
+  }
+
+  function hideRacerNameLabels() {
+    for (const el of racerLabelEls) el.style.display = 'none';
+  }
+
+  function updateRacerNameLabels() {
+    if (
+      playMode !== 'race' ||
+      screenState !== 'playing' ||
+      !race.onlineMode ||
+      (race.state !== 'COUNTDOWN' && race.state !== 'RACING' && race.state !== 'FINISHED')
+    ) {
+      hideRacerNameLabels();
+      return;
+    }
+    const vw = innerWidth, vh = innerHeight;
+    race.racers.forEach((r, idx) => {
+      const el = racerLabelEls[idx];
+      if (!el) return;
+      const show = (!r.isAI || r.disconnected) && r !== race.player;
+      if (!show) {
+        el.style.display = 'none';
+        return;
+      }
+      tmpLabelVec.set(r.x, r.y + 2.95, r.z);
+      const dist = camera.position.distanceTo(tmpLabelVec);
+      tmpLabelVec.project(camera);
+      if (tmpLabelVec.z < -1 || tmpLabelVec.z > 1 || dist > 165) {
+        el.style.display = 'none';
+        return;
+      }
+      const sx = (tmpLabelVec.x * 0.5 + 0.5) * vw;
+      const sy = (-tmpLabelVec.y * 0.5 + 0.5) * vh;
+      if (sx < -40 || sx > vw + 40 || sy < 10 || sy > vh + 20) {
+        el.style.display = 'none';
+        return;
+      }
+      const dot = el.querySelector('.racer-name-dot');
+      const txt = el.querySelector('.racer-name-text');
+      if (dot) dot.style.backgroundColor = r.primary || '#4fd1ff';
+      if (txt) txt.textContent = r.name;
+      el.style.left = `${sx.toFixed(1)}px`;
+      el.style.top = `${sy.toFixed(1)}px`;
+      el.style.display = 'inline-flex';
+    });
+  }
+
+  function showOnlineRaceBanner(msg, autoClearMs = 4500) {
+    const el = $('online-race-banner');
+    if (!el) return;
+    if (onlineBannerTimer) {
+      clearTimeout(onlineBannerTimer);
+      onlineBannerTimer = null;
+    }
+    if (!msg) {
+      el.style.display = 'none';
+      return;
+    }
+    el.textContent = msg;
+    el.style.display = 'block';
+    if (autoClearMs > 0) {
+      onlineBannerTimer = setTimeout(() => {
+        el.style.display = 'none';
+      }, autoClearMs);
+    }
+  }
+
+  function setOnlineBanner(statusMsg = '', errorMsg = '') {
+    const stEl = $('online-status-banner');
+    const erEl = $('online-error-banner');
+    if (stEl) {
+      stEl.textContent = statusMsg;
+      stEl.style.display = statusMsg ? 'block' : 'none';
+    }
+    if (erEl) {
+      erEl.textContent = errorMsg;
+      erEl.style.display = errorMsg ? 'block' : 'none';
+    }
+  }
+
+  function setOnlineButtonsBusy(busy) {
+    onlineBusy = busy;
+    if ($('btn-create-room')) $('btn-create-room').disabled = busy;
+    if ($('btn-join-room')) $('btn-join-room').disabled = busy;
+  }
+
+  function renderOnlineLobby(lobby) {
+    if (!lobby) return;
+    onlineView = 'lobby';
+    if ($('online-entry-view')) $('online-entry-view').style.display = 'none';
+    if ($('online-lobby-view')) $('online-lobby-view').style.display = 'block';
+    if ($('ol-title')) $('ol-title').textContent = lobby.role === 'host' ? '🌐 ロビー（ホスト）' : '🌐 ロビー（参加中）';
+    if ($('btn-online-back')) $('btn-online-back').textContent = '🚪 ルーム退出';
+    if ($('lobby-room-code')) $('lobby-room-code').textContent = lobby.roomCode || '------';
+
+    const badge = $('lobby-conn-badge');
+    if (badge) {
+      const count = (lobby.players || []).length;
+      badge.textContent = `🟢 接続OK (${count}/6人)`;
+      badge.classList.remove('warn');
+    }
+
+    const myEntry = (lobby.players || []).find((p) => p.slot === lobby.mySlot);
+    if ($('lobby-name-input') && document.activeElement !== $('lobby-name-input') && myEntry) {
+      $('lobby-name-input').value = myEntry.name;
+    }
+
+    const listEl = $('lobby-players');
+    if (listEl) {
+      const bySlot = new Map((lobby.players || []).map((p) => [p.slot, p]));
+      listEl.innerHTML = '';
+      for (let i = 0; i < RACER_CONFIGS.length; i++) {
+        const cfg = RACER_CONFIGS[i];
+        const p = bySlot.get(i);
+        const row = document.createElement('div');
+        const isMe = p && p.slot === lobby.mySlot;
+        row.className = `ol-player-row ${isMe ? 'is-me' : ''} ${!p ? 'is-ai' : ''}`;
+        const tags = [];
+        if (p?.isHost) tags.push('<span class="ol-tag host">👑 ホスト</span>');
+        if (isMe) tags.push('<span class="ol-tag">あなた</span>');
+        if (!p) tags.push('<span class="ol-tag">AI補充</span>');
+        row.innerHTML = `
+          <span class="ol-color-dot" style="background:${cfg.primary}"></span>
+          <span class="ol-player-name">${i + 1}. ${p ? p.name : cfg.name}</span>
+          ${tags.join('')}
+        `;
+        listEl.appendChild(row);
+      }
+    }
+
+    const isHost = lobby.role === 'host';
+    selectedCourseId = G.getCourse(lobby.courseId || selectedCourseId).id;
+    const cObj = G.getCourse(selectedCourseId);
+    if ($('lobby-course-host')) {
+      $('lobby-course-host').style.display = isHost ? 'grid' : 'none';
+      if (isHost) {
+        $('lobby-course-host').innerHTML = '';
+        G.COURSE_LIST.forEach((c) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `ol-course-btn ${c.id === selectedCourseId ? 'active' : ''}`;
+          b.dataset.olCourse = c.id;
+          b.innerHTML = `<span class="oc-n">${c.name}</span><span class="oc-m">${(c.length / 1000).toFixed(1)}km • ${c.laps}周</span>`;
+          bindTap(b, () => online.setCourse(c.id), true);
+          $('lobby-course-host').appendChild(b);
+        });
+      }
+    }
+    if ($('lobby-course-guest')) {
+      $('lobby-course-guest').style.display = isHost ? 'none' : 'block';
+      $('lobby-course-guest').textContent = `${cObj.name}（${(cObj.length / 1000).toFixed(1)}km • ${cObj.laps}周）`;
+    }
+    if ($('btn-online-start-race')) $('btn-online-start-race').style.display = isHost ? '' : 'none';
+    if ($('lobby-guest-wait')) $('lobby-guest-wait').style.display = isHost ? 'none' : 'block';
+  }
+
+  function handleOnlineGameEvent(msg) {
+    if (!msg || !race.onlineMode) return;
+    const mySlot = online.mySlot;
+    const isMine = msg.slot === mySlot;
+    const kind = msg.kind;
+    if (kind === 'item_box') {
+      if (isMine) audioProxy.itemBox();
+    } else if (kind === 'item_get') {
+      if (isMine) audioProxy.itemGet();
+    } else if (kind === 'horn') {
+      playHorn(false);
+    } else if (kind === 'race_start') {
+      commentary.notifyEvent('race_start', { rocketStart: Boolean(msg.rocketStart) }, race);
+    } else if (kind === 'item_use') {
+      const it = msg.item;
+      if (it === 'salt') audioProxy.boost();
+      else if (it === 'bream') audioProxy.star();
+      else if (it === 'milk') audioProxy.giant();
+      else if (it === 'yamakasa') audioProxy.yamakasa();
+      else if (it === 'squid') audioProxy.squidInk();
+      else if (it === 'pork') audioProxy.porkDash();
+      else if (it === 'charcoal') audioProxy.charcoalSizzle();
+      else if (it === 'meoto') audioProxy.rockThud();
+      else if (it === 'vege') audioProxy.vegeCrunch();
+      else audioProxy.throw();
+      commentary.notifyEvent('item_use', { ...msg, isPlayer: isMine }, race);
+    } else if (kind === 'item_hit') {
+      audioProxy.hit();
+      commentary.notifyEvent(
+        'item_hit',
+        {
+          ...msg,
+          targetIsPlayer: msg.targetId === race.player?.id,
+          attackerIsPlayer: msg.attackerId === race.player?.id,
+        },
+        race
+      );
+    } else if (kind === 'item_miss') {
+      commentary.notifyEvent('item_miss', { ...msg, isPlayer: msg.racerId === race.player?.id }, race);
+    } else if (kind === 'crash') {
+      audioProxy.thump(8);
+      if (msg.targetId === race.player?.id) {
+        commentary.notifyEvent('crash', { ...msg, targetIsPlayer: true }, race);
+      }
+    } else if (kind === 'lap_complete') {
+      if (isMine) {
+        audioProxy.lap(Boolean(msg.isFinalLap));
+        commentary.notifyEvent('lap_complete', { ...msg, isPlayer: true }, race);
+      }
+    } else if (kind === 'race_finish') {
+      if (isMine) {
+        audioProxy.cheer();
+        commentary.notifyEvent('race_finish', { ...msg, isPlayer: true }, race);
+      }
+    }
+  }
+
+  function showOnlineResultScreen(standings) {
+    const rows = Array.isArray(standings) ? standings : [];
+    const course = race.course || G.getCourse(selectedCourseId);
+    const myRow = rows.find((r) => r.slot === online.mySlot) || rows[0];
+    const headline = myRow?.rank === 1 ? '🏆 優勝！ 1位フィニッシュ！' : `🏁 FINISH! ${myRow?.rank || '-'}位`;
+
+    const rowsHtml = rows.map((r) => {
+      let timeText;
+      if (r.isEstimated) {
+        timeText = `約${fmt(r.finishTime)}`;
+      } else {
+        const diff = r.rank === 1 ? '' : ` (+${Number(r.diff || 0).toFixed(1)}s)`;
+        timeText = `${fmt(r.finishTime)}${diff}`;
+      }
+      const aiBadge = r.isAI ? ' [AI]' : '';
+      return `
+        <div class="res-row ${r.slot === online.mySlot ? 'player-row' : ''}">
+          <span class="res-rank">${r.rank}位</span>
+          <span class="res-name">${r.name}${aiBadge}</span>
+          <span class="res-time">${timeText}</span>
+        </div>
+      `;
+    }).join('');
+
+    const isHost = online.role === 'host';
+    $('clear').innerHTML = `
+      <h1>${headline}</h1>
+      <p class="sub-res">🌐 オンライン対戦 • ${course.name}（${course.laps}周）</p>
+      <p class="big">タイム ${fmt(myRow?.finishTime || race.raceTime)}</p>
+      <div class="res-table">${rowsHtml}</div>
+      <div class="clear-actions">
+        ${isHost
+          ? '<button id="btn-online-rematch" class="retry-btn" type="button">🔄 もう一度対戦（再戦）</button><button id="btn-online-back-lobby" class="course-btn" type="button">🏠 ロビーに戻る</button>'
+          : '<button id="btn-online-back-lobby" class="retry-btn" type="button">🏠 ロビーに戻る</button><button id="btn-online-leave-res" class="course-btn" type="button">🚪 退出する</button>'}
+      </div>
+      ${!isHost ? '<p class="sub-res" style="margin-top:8px;opacity:.8">ホストが再戦を選ぶと自動で開始します</p>' : ''}
+    `;
+    if (isHost) {
+      bindTap($('btn-online-rematch'), () => hostStartOnlineRace(), true);
+      bindTap($('btn-online-back-lobby'), () => { online.hostReturnToLobby(); returnToOnlineLobby(); }, true);
+    } else {
+      bindTap($('btn-online-back-lobby'), () => returnToOnlineLobby(), true);
+      bindTap($('btn-online-leave-res'), () => leaveOnlineToTitle(), true);
+    }
+    $('clear').style.display = 'flex';
+  }
+
+  function beginOnlineRaceRun(courseId, slots, mySlot, mode, countdownTimer = 3.8) {
+    applyPlayMode('race');
+    selectedCourseId = G.getCourse(courseId).id;
+    screenState = 'playing';
+    S.started = true;
+    S.finished = false;
+    closeSettings();
+    clearAllInputs();
+    showOnlineRaceBanner('');
+    $('start').style.display = 'none';
+    $('course-select').style.display = 'none';
+    $('online-screen').style.display = 'none';
+    $('online-dc-modal').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
+    $('clear').style.display = 'none';
+    $('hud').style.display = 'block';
+    car.visible = false;
+    race.setVisible(true);
+    race.loadCourse(selectedCourseId, world, 'countdown');
+    race.configureOnlineRacers(slots, mySlot, mode);
+    if (Number.isFinite(countdownTimer)) race.countdownTimer = countdownTimer;
+    race.syncGateLights(world, race.countdownTimer);
+    camH = race.player.h;
+    const pose = getChaseCameraPose({ x: race.player.x, y: race.player.y, z: race.player.z, h: race.player.h, speed: 0, pitch: 0 }, innerHeight > innerWidth);
+    camPos.copy(pose.desired);
+    camLook.copy(pose.look);
+    camera.fov = pose.fov;
+    camera.updateProjectionMatrix();
+    initAudio();
+    commentary.startRace(race, { fromUserGesture: true });
+    renderCommentaryFeed();
+    syncCommentaryUI();
+    updateHud();
+
+    online.startSyncLoop(() => {
+      if (online.role === 'host') return race.buildHostSyncSnapshot(world);
+      if (online.role === 'guest') return race.buildLocalClientPacket();
+      return null;
+    });
+  }
+
+  function hostStartOnlineRace() {
+    if (online.role !== 'host') return;
+    const cd = 3.8;
+    online.hostStartRace(cd);
+    beginOnlineRaceRun(online.courseId, online.slots, 0, 'host', cd);
+  }
+
+  function returnToOnlineLobby() {
+    online.stopSyncLoop();
+    race.clearOnlineMode();
+    showOnlineRaceBanner('');
+    hideRacerNameLabels();
+    silenceEngine();
+    clearAllInputs();
+    S.started = false;
+    S.finished = false;
+    screenState = 'online';
+    $('hud').style.display = 'none';
+    $('clear').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
+    $('online-screen').style.display = 'flex';
+    startAttractMode();
+    renderOnlineLobby({
+      role: online.role,
+      roomCode: online.roomCode,
+      mySlot: online.mySlot,
+      courseId: online.courseId,
+      players: online.slots,
+    });
+  }
+
+  const online = new OnlineManager({
+    onStatusChange: (st, msg) => {
+      if (st === ONLINE_STATUS.LOADING_LIB || st === ONLINE_STATUS.CONNECTING) {
+        setOnlineBanner(msg || '接続中…', '');
+      } else if (st === ONLINE_STATUS.LOBBY) {
+        setOnlineBanner('', '');
+        setOnlineButtonsBusy(false);
+      } else if (st === ONLINE_STATUS.ERROR) {
+        setOnlineBanner('', '');
+        setOnlineButtonsBusy(false);
+      } else if (st === ONLINE_STATUS.IDLE) {
+        setOnlineButtonsBusy(false);
+      }
+      if ($('lobby-conn-badge') && st === ONLINE_STATUS.CONNECTING) {
+        $('lobby-conn-badge').textContent = `🟡 ${msg || '再接続中…'}`;
+        $('lobby-conn-badge').classList.add('warn');
+      }
+    },
+    onError: (_code, msg) => {
+      setOnlineBanner('', msg);
+      setOnlineButtonsBusy(false);
+    },
+    onLobbyUpdate: (lobby) => {
+      renderOnlineLobby(lobby);
+    },
+    onRaceStart: (msg) => {
+      beginOnlineRaceRun(msg.courseId, msg.slots, online.mySlot, 'guest', msg.countdownTimer);
+    },
+    onClientState: (slot, msg) => {
+      race.applyClientState(slot, msg);
+    },
+    onClientUseItem: (slot, backwards) => {
+      const r = race.racers[slot];
+      if (r && !r.isAI) race.useItem(r, backwards);
+    },
+    onStateSync: (snap) => {
+      race.applyHostSyncSnapshot(snap, world);
+      if (race.player?.finished && race.state === 'RACING') {
+        showOnlineRaceBanner('🏁 FINISH! 他のプレイヤーを待っています…', 0);
+      }
+    },
+    onGameEvent: (msg) => {
+      handleOnlineGameEvent(msg);
+    },
+    onEffectApply: (msg) => {
+      race.applyOnlineEffect(msg);
+    },
+    onPlayerDisconnectedInRace: (slot, name) => {
+      race.convertRacerToAI(slot, name);
+      showOnlineRaceBanner(`⚠ ${name} が切断したため AI 操作に切り替わりました`, 4500);
+    },
+    onRaceOver: (msg) => {
+      race.state = 'FINISHED';
+      race.finalStandings = msg.standings;
+      race.resultShown = true;
+      S.finished = true;
+      showOnlineRaceBanner('');
+      setTimeout(() => {
+        if (playMode === 'race' && screenState === 'playing' && race.state === 'FINISHED') {
+          showOnlineResultScreen(msg.standings);
+        }
+      }, 900);
+    },
+    onReturnToLobby: () => {
+      returnToOnlineLobby();
+    },
+    onHostDisconnected: (msg) => {
+      online.stopSyncLoop();
+      race.clearOnlineMode();
+      hideRacerNameLabels();
+      showOnlineRaceBanner('');
+      silenceEngine();
+      clearAllInputs();
+      S.started = false;
+      $('hud').style.display = 'none';
+      $('clear').style.display = 'none';
+      $('online-screen').style.display = 'none';
+      if ($('online-dc-msg')) $('online-dc-msg').textContent = msg || 'ホストが切断したためロビーを解散しました。';
+      if ($('online-dc-modal')) $('online-dc-modal').style.display = 'flex';
+    },
+  });
+
+  race.setOnlineCallbacks({
+    onBroadcastEvent: (kind, detail) => {
+      online.broadcast({ type: 'GAME_EVENT', kind, ...(detail || {}) });
+    },
+    onEffectApply: (slot, patch) => {
+      online.sendToSlot(slot, { type: 'EFFECT_APPLY', ...(patch || {}) });
+    },
+    onGuestRequestUseItem: (backwards) => {
+      online.sendToHost({ type: 'USE_ITEM', backwards: Boolean(backwards) });
+    },
+    onHostRaceOver: (standings) => {
+      online.hostFinishRace(standings);
+      race.resultShown = true;
+      S.finished = true;
+      showOnlineRaceBanner('');
+      setTimeout(() => {
+        if (playMode === 'race' && screenState === 'playing' && race.state === 'FINISHED') {
+          showOnlineResultScreen(standings);
+        }
+      }, 900);
+    },
+  });
+
+  function openOnlineScreen() {
+    applyPlayMode('race');
+    screenState = 'online';
+    onlineView = 'entry';
+    S.started = false;
+    S.finished = false;
+    closeSettings();
+    silenceEngine();
+    clearAllInputs();
+    setOnlineBanner('', '');
+    setOnlineButtonsBusy(false);
+    $('start').style.display = 'none';
+    $('course-select').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
+    $('hud').style.display = 'none';
+    $('clear').style.display = 'none';
+    $('online-dc-modal').style.display = 'none';
+    $('online-entry-view').style.display = 'block';
+    $('online-lobby-view').style.display = 'none';
+    $('ol-title').textContent = '🌐 オンライン対戦';
+    $('btn-online-back').textContent = '← タイトルへ';
+    try {
+      const savedName = localStorage.getItem(ONLINE_NAME_KEY);
+      if (savedName && $('online-name-input') && !$('online-name-input').value) {
+        $('online-name-input').value = savedName;
+      }
+    } catch {}
+    $('online-screen').style.display = 'flex';
+    syncCommentaryUI();
+  }
+
+  function leaveOnlineToTitle() {
+    online.stopSyncLoop();
+    online.disconnect('leave');
+    race.clearOnlineMode();
+    hideRacerNameLabels();
+    showOnlineRaceBanner('');
+    if ($('online-dc-modal')) $('online-dc-modal').style.display = 'none';
+    backToTitle();
   }
 
   // ---------- コース選択UI構築 ----------
@@ -520,13 +1077,26 @@ async function main() {
     selectCourse(list[(idx + delta + list.length) % list.length]);
   }
 
+  function startAttractMode() {
+    car.visible = false;
+    race.startAttract(selectedCourseId, world);
+    camH = race.player.h;
+    const fx = Math.sin(race.player.h), fz = Math.cos(race.player.h);
+    camPos.set(race.player.x - fx * 10.5, race.player.y + 4.8, race.player.z - fz * 10.5);
+    camLook.set(race.player.x + fx * 6, race.player.y + 1.4, race.player.z + fz * 6);
+  }
+
   function openCourseSelect() {
     applyPlayMode('race');
     screenState = 'course_select';
     S.started = false;
     S.finished = false;
+    closeSettings();
+    silenceEngine();
     clearAllInputs();
     $('start').style.display = 'none';
+    if ($('online-screen')) $('online-screen').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
     $('hud').style.display = 'none';
     $('clear').style.display = 'none';
     $('course-select').style.display = 'flex';
@@ -536,19 +1106,46 @@ async function main() {
   }
 
   function backToTitle() {
+    online.stopSyncLoop();
+    if (online.role) online.disconnect('back_title');
+    race.clearOnlineMode();
+    hideRacerNameLabels();
+    showOnlineRaceBanner('');
     screenState = 'title';
     S.started = false;
     S.finished = false;
+    closeSettings();
+    silenceEngine();
     clearAllInputs();
     $('course-select').style.display = 'none';
+    if ($('online-screen')) $('online-screen').style.display = 'none';
+    if ($('online-dc-modal')) $('online-dc-modal').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
     $('hud').style.display = 'none';
     $('clear').style.display = 'none';
     $('start').style.display = 'flex';
-    race.state = 'IDLE';
-    race.setVisible(false);
-    car.visible = true;
-    world.setCourseMode(null);
+    startAttractMode();
     updateControlTexts();
+  }
+
+  function finishOpeningToCountdown() {
+    $('opening-overlay').style.display = 'none';
+    $('hud').style.display = 'block';
+    const active = getActiveCarState();
+    camH = active.h;
+    const pose = getChaseCameraPose(active, innerHeight > innerWidth);
+    camPos.copy(pose.desired);
+    camLook.copy(pose.look);
+    camera.fov = pose.fov;
+    camera.updateProjectionMatrix();
+    updateHud();
+  }
+
+  function skipOpening() {
+    if (screenState !== 'playing' || playMode !== 'race' || race.state !== 'OPENING') return false;
+    race.skipOpening(world);
+    finishOpeningToCountdown();
+    return true;
   }
 
   function startRace(courseId = selectedCourseId) {
@@ -557,15 +1154,24 @@ async function main() {
     screenState = 'playing';
     S.started = true;
     S.finished = false;
+    closeSettings();
     clearAllInputs();
     $('start').style.display = 'none';
     $('course-select').style.display = 'none';
     $('clear').style.display = 'none';
-    $('hud').style.display = 'block';
+    $('hud').style.display = 'none';
+    const c = G.getCourse(selectedCourseId);
+    if ($('opening-badge')) $('opening-badge').textContent = c.badge;
+    if ($('opening-title')) $('opening-title').textContent = c.name;
+    if ($('opening-sub')) $('opening-sub').textContent = `${(c.length / 1000).toFixed(1)}km • ${c.laps}周 — まもなくスタート！`;
+    $('opening-overlay').style.display = 'flex';
     car.visible = false;
     race.setVisible(true);
-    race.loadCourse(selectedCourseId, world, true);
+    race.loadCourse(selectedCourseId, world, 'opening');
     camH = race.player.h;
+    const op0 = getOpeningPose(0);
+    camPos.copy(op0.pos);
+    camLook.copy(op0.look);
     initAudio();
     commentary.startRace(race, { fromUserGesture: true });
     renderCommentaryFeed();
@@ -579,6 +1185,7 @@ async function main() {
     S.finished = false;
     S.stamps = 0;
     S.time = 0;
+    closeSettings();
     clearAllInputs();
     world.spots.forEach((s, i) => {
       s.collected = false;
@@ -591,6 +1198,7 @@ async function main() {
     respawn(true);
     $('start').style.display = 'none';
     $('course-select').style.display = 'none';
+    $('opening-overlay').style.display = 'none';
     $('clear').style.display = 'none';
     $('hud').style.display = 'block';
     initAudio();
@@ -603,31 +1211,94 @@ async function main() {
   bindHoldButton('btn-gas', 'gas');
   bindHoldButton('btn-brake', 'brake');
   bindHoldButton('btn-hb', 'hb');
-  bindTap($('btn-cam'), cycleCam, true);
-  bindTap($('btn-respawn'), () => respawn(false), true);
-  bindTap($('btn-mute'), toggleMute, true);
-  bindTap($('btn-mode'), () => applyCtrlMode(ctrlMode === 'tour' ? 'button' : 'tour'), true);
+  bindTap($('btn-settings'), () => {
+    if (settingsOpen) closeSettings();
+    else openSettings();
+  }, true);
+  bindTap($('settings-close'), () => closeSettings(), true);
+  bindTap($('settings-modal'), (e) => {
+    if (e && e.target === $('settings-modal')) closeSettings();
+  }, true);
+  bindTap($('set-respawn'), () => { respawn(false); closeSettings(); }, true);
+  bindTap($('set-cam'), () => cycleCam(), true);
+  bindTap($('set-horn'), () => playHorn(), true);
+  bindTap($('set-mute'), () => toggleMute(), true);
+  document.querySelectorAll('#set-comm-switch .set-seg-btn').forEach((btn) => {
+    bindTap(btn, () => {
+      commentary.setMode(btn.dataset.comm, { fromUserGesture: true });
+      syncCommentaryUI();
+      renderCommentaryFeed();
+    }, true);
+  });
+  document.querySelectorAll('#set-mode-switch .set-seg-btn').forEach((btn) => {
+    bindTap(btn, () => applyCtrlMode(btn.dataset.mode), true);
+  });
+  bindTap($('set-course-select'), () => openCourseSelect(), true);
+  bindTap($('set-title'), () => leaveOnlineToTitle(), true);
+
   bindTap($('item-slot'), () => {
     if (S.started && playMode === 'race' && race.state === 'RACING') {
       itemUsePending = true;
     }
   }, true);
-  bindTap($('btn-comm'), () => {
-    commentary.cycleMode({ fromUserGesture: true });
-    syncCommentaryUI();
-    renderCommentaryFeed();
-  }, true);
-  bindTap($('btn-course-exit'), () => openCourseSelect(), true);
+  bindTap($('opening-overlay'), () => skipOpening(), true);
+  bindTap($('btn-skip-opening'), () => skipOpening(), true);
   bindTap($('btn-back-title'), () => backToTitle(), true);
   bindTap($('btn-start-race'), () => startRace(selectedCourseId), true);
-  bindTap($('btn-start-primary'), () => {
-    if (playMode === 'race') openCourseSelect();
-    else startFreeDrive();
-  }, true);
+  bindTap($('btn-start-primary'), () => openCourseSelect(), true);
+  bindTap($('btn-start-online'), () => openOnlineScreen(), true);
+  bindTap($('btn-start-freedrive'), () => startFreeDrive(), true);
 
-  document.querySelectorAll('#play-mode-switch .mode-opt').forEach((btn) => {
-    bindTap(btn, () => applyPlayMode(btn.dataset.play), true);
+  bindTap($('btn-online-back'), () => leaveOnlineToTitle(), true);
+  bindTap($('btn-dc-title'), () => leaveOnlineToTitle(), true);
+  bindTap($('btn-create-room'), () => {
+    if (onlineBusy) return;
+    setOnlineBanner('', '');
+    setOnlineButtonsBusy(true);
+    const name = $('online-name-input')?.value || '';
+    try { if (name.trim()) localStorage.setItem(ONLINE_NAME_KEY, name.trim()); } catch {}
+    online.createRoom({ playerName: name, courseId: selectedCourseId });
+  }, true);
+  bindTap($('btn-join-room'), () => {
+    if (onlineBusy) return;
+    setOnlineBanner('', '');
+    const code = $('online-code-input')?.value || '';
+    const name = $('online-name-input')?.value || '';
+    try { if (name.trim()) localStorage.setItem(ONLINE_NAME_KEY, name.trim()); } catch {}
+    setOnlineButtonsBusy(true);
+    online.joinRoom(code, { playerName: name });
+  }, true);
+  if ($('online-code-input')) {
+    $('online-code-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-join-room')?.click();
+    });
+  }
+  bindTap($('btn-copy-code'), () => {
+    const code = online.roomCode;
+    if (!code) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).catch(() => {});
+    }
+    const btn = $('btn-copy-code');
+    if (btn) {
+      btn.textContent = '✓ コピー済';
+      setTimeout(() => { btn.textContent = '📋 コピー'; }, 1400);
+    }
+  }, true);
+  bindTap($('btn-lobby-rename'), () => {
+    const val = $('lobby-name-input')?.value || '';
+    const next = online.setMyName(val);
+    if ($('lobby-name-input')) $('lobby-name-input').value = next;
+    try { localStorage.setItem(ONLINE_NAME_KEY, next); } catch {}
+  }, true);
+  bindTap($('btn-online-start-race'), () => hostStartOnlineRace(), true);
+  document.querySelectorAll('#ol-comm-switch .set-seg-btn').forEach((btn) => {
+    bindTap(btn, () => {
+      commentary.setMode(btn.dataset.comm, { fromUserGesture: true });
+      syncCommentaryUI();
+    }, true);
   });
+
   document.querySelectorAll('#mode-switch .mode-opt').forEach((btn) => {
     bindTap(btn, () => applyCtrlMode(btn.dataset.mode), true);
   });
@@ -642,9 +1313,10 @@ async function main() {
   applyCtrlMode(ctrlMode, false);
   syncCommentaryUI();
 
-  // ツアー風ドラッグ操作（フリードライブ・レース共通）
+  // ドラッグ操作（フリードライブ・レース共通）
   renderer.domElement.addEventListener('touchstart', (e) => {
-    if (!S.started || ctrlMode !== 'tour') return;
+    if (!S.started || settingsOpen || ctrlMode !== 'tour') return;
+    if (playMode === 'race' && race.state === 'OPENING') return;
     e.preventDefault();
     resumeAudio();
     if (tourInput.touchId === null && e.changedTouches.length > 0) {
@@ -656,7 +1328,7 @@ async function main() {
     }
   }, { passive: false });
   addEventListener('touchmove', (e) => {
-    if (!S.started || ctrlMode !== 'tour' || tourInput.touchId === null) return;
+    if (!S.started || settingsOpen || ctrlMode !== 'tour' || tourInput.touchId === null) return;
     for (const t of e.changedTouches) {
       if (t.identifier === tourInput.touchId) {
         updateTourSteer(t.clientX);
@@ -677,7 +1349,8 @@ async function main() {
   addEventListener('touchcancel', endTourTouch, { passive: false });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !S.started || ctrlMode !== 'tour') return;
+    if (e.button !== 0 || !S.started || settingsOpen || ctrlMode !== 'tour') return;
+    if (playMode === 'race' && race.state === 'OPENING') return;
     e.preventDefault();
     resumeAudio();
     tourInput.mouse = true;
@@ -686,19 +1359,25 @@ async function main() {
     tourInput.steer = 0;
   });
   addEventListener('mousemove', (e) => {
-    if (!tourInput.mouse || !S.started || ctrlMode !== 'tour') return;
+    if (!tourInput.mouse || !S.started || settingsOpen || ctrlMode !== 'tour') return;
     updateTourSteer(e.clientX);
   });
   addEventListener('mouseup', () => { if (tourInput.mouse) resetTourDrag(); });
 
   addEventListener('keydown', (e) => {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+      if (e.code === 'Escape') document.activeElement.blur();
+      return;
+    }
     keys[e.code] = true;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (screenState === 'title') {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        if (playMode === 'race') openCourseSelect();
-        else startFreeDrive();
-      }
+      if (e.code === 'Enter' || e.code === 'Space') openCourseSelect();
+      return;
+    }
+    if (screenState === 'online') {
+      if (e.code === 'Escape') leaveOnlineToTitle();
       return;
     }
     if (screenState === 'course_select') {
@@ -713,14 +1392,24 @@ async function main() {
       return;
     }
     if (!S.started || e.repeat) return;
+    if (playMode === 'race' && race.state === 'OPENING') {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') skipOpening();
+      return;
+    }
+    if (e.code === 'Escape') {
+      if (settingsOpen) closeSettings();
+      else openSettings();
+      return;
+    }
     if (e.code === 'KeyC') cycleCam();
     if (e.code === 'KeyR') respawn(false);
     if (e.code === 'KeyM') toggleMute();
+    if (e.code === 'KeyH') playHorn();
     if (e.code === 'KeyF') $('perf').style.display = $('perf').style.display === 'none' ? 'block' : 'none';
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') {
       if (playMode === 'race' && race.state === 'RACING') itemUsePending = true;
     }
-    if (e.code === 'Enter' && S.finished) {
+    if (e.code === 'Enter' && S.finished && !race.onlineMode) {
       if (playMode === 'race') startRace(selectedCourseId);
       else restartFreeDrive();
     }
@@ -728,17 +1417,17 @@ async function main() {
   addEventListener('keyup', (e) => { keys[e.code] = false; });
   addEventListener('blur', clearAllInputs);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllInputs(); });
-  document.addEventListener('touchmove', (e) => { e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.ol-wrap, #settings-panel')) return;
+    e.preventDefault();
+  }, { passive: false });
   for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
   }
 
   bindTap($('start'), (e) => {
-    if (e && e.target && (e.target.closest('#mode-switch') || e.target.closest('#play-mode-switch') || e.target.closest('#btn-start-primary'))) return;
-    if (screenState === 'title') {
-      if (playMode === 'race') openCourseSelect();
-      else startFreeDrive();
-    }
+    if (e && e.target && (e.target.closest('#mode-switch') || e.target.closest('#btn-start-primary') || e.target.closest('#btn-start-online') || e.target.closest('#btn-start-freedrive'))) return;
+    if (screenState === 'title') openCourseSelect();
   });
 
   // ---------- パーティクル ----------
@@ -847,7 +1536,7 @@ async function main() {
     sp.font = '14px sans-serif'; sp.fillText('km/h', cx, cy + 14);
   }
 
-  // ---------- 共通入力計算（ボタン / ツアー風 / キーボード） ----------
+  // ---------- 共通入力計算（ボタン / ドラッグ / キーボード） ----------
   function gatherControlInput(curSpeed, dt) {
     const brk = (keys.KeyS || keys.ArrowDown || touchInput.brake) ? 1 : 0;
     const manualThr = (keys.KeyW || keys.ArrowUp || touchInput.gas) ? 1 : 0;
@@ -1072,7 +1761,7 @@ async function main() {
   }
 
   function getActiveCarState() {
-    if (playMode === 'race' && (screenState === 'course_select' || S.started)) {
+    if (screenState === 'title' || (playMode === 'race' && (screenState === 'course_select' || screenState === 'online' || S.started))) {
       const p = race.player;
       return {
         x: p.x, y: p.y, z: p.z, h: p.h, speed: p.speed, steer: p.steer,
@@ -1087,10 +1776,96 @@ async function main() {
     };
   }
 
+  function getChaseCameraPose(active, isPortrait) {
+    const sp = Math.abs(active.speed || 0);
+    const fx = Math.sin(active.h), fz = Math.cos(active.h);
+    const cfx = Math.sin(camH), cfz = Math.cos(camH);
+    const baseFov = isPortrait ? 76 : 62;
+    let fov = baseFov + Math.min(sp, 32) * (isPortrait ? 0.4 : 0.5);
+    const desired = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    if (S.camMode === 0) {
+      const dist = isPortrait ? 11.4 : 8.8;
+      const height = isPortrait ? 5.5 : 3.6;
+      const lookAhead = isPortrait ? 13.0 : 4.0;
+      const lookY = isPortrait ? 1.1 : 1.4;
+      desired.set(active.x - cfx * dist, active.y + height + sp * 0.02, active.z - cfz * dist);
+      look.set(active.x + fx * lookAhead, active.y + lookY, active.z + fz * lookAhead);
+    } else if (S.camMode === 1) {
+      desired.set(active.x + fx * 0.15, active.y + 1.55, active.z + fz * 0.15);
+      look.set(active.x + fx * 14, active.y + 1.3 + Math.sin(active.pitch || 0) * -6, active.z + fz * 14);
+      fov += 8;
+    } else {
+      desired.set(active.x - cfx * 14, active.y + 62, active.z - cfz * 14);
+      look.set(active.x + fx * 4, active.y, active.z + fz * 4);
+      fov = 58;
+    }
+    return { desired, look, fov };
+  }
+
+  function getOpeningPose(tRaw) {
+    const t = clamp(tRaw, 0, 1);
+    const s0 = race.circuitSamples && race.circuitSamples[0] ? race.circuitSamples[0] : { x: 0, z: 0, tx: 0, tz: 1, nx: -1, nz: 0 };
+    const th = Math.atan2(s0.tx, s0.tz);
+    const fx = Math.sin(th), fz = Math.cos(th);
+    const nx = s0.nx, nz = s0.nz;
+    const p = race.player;
+    const s0y = groundH(s0.x, s0.z);
+    const posA = new THREE.Vector3(s0.x + fx * 48 + nx * 5, groundH(s0.x + fx * 48, s0.z + fz * 48) + 22, s0.z + fz * 48 + nz * 5);
+    const lookA = new THREE.Vector3(s0.x - fx * 6, s0y + 2.0, s0.z - fz * 6);
+    const posB = new THREE.Vector3(s0.x + fx * 17 + nx * 7, s0y + 5.2, s0.z + fz * 17 + nz * 7);
+    const lookB = new THREE.Vector3(p.x + fx * 3, p.y + 1.5, p.z + fz * 3);
+    const smoothK = (u) => u * u * (3 - 2 * u);
+
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let fov = 64;
+    if (t < 0.5) {
+      const k = smoothK(t / 0.5);
+      pos.lerpVectors(posA, posB, k);
+      look.lerpVectors(lookA, lookB, k);
+      fov = lerp(68, 60, k);
+    } else {
+      const k = smoothK((t - 0.5) / 0.5);
+      const chase = getChaseCameraPose({ x: p.x, y: p.y, z: p.z, h: p.h, speed: 0, pitch: 0 }, innerHeight > innerWidth);
+      const midCtrl = new THREE.Vector3(p.x + nx * 16 - fx * 2, p.y + 6.5, p.z + nz * 16 - fz * 2);
+      const oneMinus = 1 - k;
+      pos.copy(posB).multiplyScalar(oneMinus * oneMinus)
+        .addScaledVector(midCtrl, 2 * oneMinus * k)
+        .addScaledVector(chase.desired, k * k);
+      look.lerpVectors(lookB, chase.look, k);
+      fov = lerp(60, chase.fov, k);
+    }
+    const gmin = groundH(pos.x, pos.z) + 1.2;
+    if (pos.y < gmin) pos.y = gmin;
+    return { pos, look, fov };
+  }
+
   function updateCamera(dt) {
     const active = getActiveCarState();
-    const sp = Math.abs(active.speed);
     const fx = Math.sin(active.h), fz = Math.cos(active.h);
+
+    if (screenState === 'title') {
+      const isPortrait = innerHeight > innerWidth;
+      const sweep = Math.sin(tAll * 0.4) * 0.55;
+      const ang = active.h + Math.PI + sweep;
+      const dist = isPortrait ? 12.2 : 9.8;
+      const height = isPortrait ? 5.4 : 4.1;
+      const desired = new THREE.Vector3(active.x + Math.sin(ang) * dist, active.y + height, active.z + Math.cos(ang) * dist);
+      const look = new THREE.Vector3(active.x + fx * 6.5, active.y + 1.4, active.z + fz * 6.5);
+      const k = 1 - Math.exp(-dt * 4.5);
+      camPos.lerp(desired, k);
+      camLook.lerp(look, 1 - Math.exp(-dt * 6.5));
+      const gmin = groundH(camPos.x, camPos.z) + 1.2;
+      if (camPos.y < gmin) camPos.y = gmin;
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      camera.fov += ((isPortrait ? 72 : 62) - camera.fov) * Math.min(1, dt * 4);
+      camera.updateProjectionMatrix();
+      active.carObj.visible = true;
+      active.drvObj.visible = true;
+      return;
+    }
 
     if (playMode === 'race' && screenState === 'course_select') {
       const ang = performance.now() * 0.00025;
@@ -1098,6 +1873,19 @@ async function main() {
       camLook.set(active.x, active.y + 1.4, active.z);
       camera.position.copy(camPos);
       camera.lookAt(camLook);
+      return;
+    }
+
+    if (playMode === 'race' && screenState === 'playing' && race.state === 'OPENING') {
+      const op = getOpeningPose(race.openingTimer / Math.max(0.1, race.openingDuration));
+      camPos.copy(op.pos);
+      camLook.copy(op.look);
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      camera.fov = op.fov;
+      camera.updateProjectionMatrix();
+      active.carObj.visible = true;
+      active.drvObj.visible = true;
       return;
     }
 
@@ -1112,25 +1900,7 @@ async function main() {
 
     const isPortrait = innerHeight > innerWidth;
     camH += angDiff(camH, active.h) * (1 - Math.exp(-dt * (S.camMode === 1 ? 14 : 3.5)));
-    const cfx = Math.sin(camH), cfz = Math.cos(camH);
-    const baseFov = isPortrait ? 76 : 62;
-    let desired = new THREE.Vector3(), look = new THREE.Vector3(), fov = baseFov + Math.min(sp, 32) * (isPortrait ? 0.4 : 0.5);
-    if (S.camMode === 0) {
-      const dist = isPortrait ? 11.4 : 8.8;
-      const height = isPortrait ? 5.5 : 3.6;
-      const lookAhead = isPortrait ? 13.0 : 4.0;
-      const lookY = isPortrait ? 1.1 : 1.4;
-      desired.set(active.x - cfx * dist, active.y + height + sp * 0.02, active.z - cfz * dist);
-      look.set(active.x + fx * lookAhead, active.y + lookY, active.z + fz * lookAhead);
-    } else if (S.camMode === 1) {
-      desired.set(active.x + fx * 0.15, active.y + 1.55, active.z + fz * 0.15);
-      look.set(active.x + fx * 14, active.y + 1.3 + Math.sin(active.pitch) * -6, active.z + fz * 14);
-      fov += 8;
-    } else {
-      desired.set(active.x - cfx * 14, active.y + 62, active.z - cfz * 14);
-      look.set(active.x + fx * 4, active.y, active.z + fz * 4);
-      fov = 58;
-    }
+    const { desired, look, fov } = getChaseCameraPose(active, isPortrait);
     const k = S.camMode === 1 ? 1 : 1 - Math.exp(-dt * 9);
     camPos.lerp(desired, k);
     camLook.lerp(look, S.camMode === 1 ? 1 : 1 - Math.exp(-dt * 12));
@@ -1265,13 +2035,14 @@ async function main() {
         audio.g.gain.setTargetAtTime(0.045 + (p.inputThr ? 0.04 : 0), t, 0.1);
       }
 
-      if (race.state === 'FINISHED' && !race.resultShown) {
+      if (!race.onlineMode && race.state === 'FINISHED' && !race.resultShown) {
         race.resultShown = true;
         S.finished = true;
         setTimeout(() => {
           if (playMode === 'race' && race.state === 'FINISHED') showRaceResultScreen();
         }, 2000);
       }
+      updateRacerNameLabels();
       return;
     }
 
@@ -1334,6 +2105,7 @@ async function main() {
   loadMsg.textContent = '準備完了！';
   $('loading').style.display = 'none';
   $('start').style.display = 'flex';
+  startAttractMode();
   const clock = new THREE.Clock();
   let fpsAcc = 0, fpsN = 0, tAll = 0;
 
@@ -1343,9 +2115,17 @@ async function main() {
     const dt = Math.min(rawDt, 0.05);
     tAll += dt;
 
-    if (S.started) {
+    if ((screenState === 'title' || screenState === 'online') && race.state === 'ATTRACT') {
+      race.update(dt, null, world);
+    } else if (S.started) {
       if (playMode === 'race') {
-        if (race.state === 'COUNTDOWN') {
+        if (race.state === 'OPENING') {
+          const oDt = race.openingTimer === 0 ? Math.min(rawDt, 0.04) : Math.min(rawDt, 0.35);
+          race.update(dt, {}, world, oDt);
+          if (race.state === 'COUNTDOWN') {
+            finishOpeningToCountdown();
+          }
+        } else if (race.state === 'COUNTDOWN') {
           const inp = gatherControlInput(race.player.speed, dt);
           race.update(dt, inp, world, Math.min(rawDt, 1.0));
         } else {
@@ -1378,11 +2158,13 @@ async function main() {
         }
         if (cardT > 0) { cardT -= dt; if (cardT <= 0) $('card').classList.remove('show'); }
       }
-      updateHud();
+      if (playMode !== 'race' || race.state !== 'OPENING') {
+        updateHud();
+      }
     }
 
     stepParticles(dt);
-    if (playMode === 'freedrive' || screenState === 'title') updateCar();
+    if (playMode === 'freedrive' && screenState === 'playing') updateCar();
     updateCamera(dt);
     const active = getActiveCarState();
     world.update(dt, tAll, camera, active.pos);
@@ -1397,13 +2179,17 @@ async function main() {
 
   frame();
   window.__game = {
-    S, race, commentary, world, scene, renderer, camera,
+    S, race, commentary, online, world, scene, renderer, camera,
     keys, touchInput, tourInput, TOUR_CFG,
     get playMode() { return playMode; },
     get screenState() { return screenState; },
     get selectedCourseId() { return selectedCourseId; },
+    get settingsOpen() { return settingsOpen; },
+    get hornCount() { return hornCount; },
     applyPlayMode, applyCtrlMode, selectCourse, openCourseSelect,
+    openOnlineScreen, leaveOnlineToTitle, hostStartOnlineRace, returnToOnlineLobby,
     backToTitle, startRace, startFreeDrive, respawn,
+    openSettings, closeSettings, playHorn, skipOpening,
   };
 }
 

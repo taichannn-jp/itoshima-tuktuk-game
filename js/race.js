@@ -181,7 +181,9 @@ export class RaceManager {
   constructor(scene, sound = null, courseId = 'maebara') {
     this.scene = scene;
     this.sound = sound;
-    this.state = 'IDLE'; // IDLE, COUNTDOWN, RACING, FINISHED
+    this.state = 'IDLE'; // IDLE, ATTRACT, OPENING, COUNTDOWN, RACING, FINISHED
+    this.openingTimer = 0;
+    this.openingDuration = 3.8;
     this.countdownTimer = 3.8;
     this.raceTime = 0;
     this.racers = [];
@@ -197,9 +199,108 @@ export class RaceManager {
     this.lastCrashEmitAt = -10;
     this.visible = false;
 
+    // オンライン対戦状態
+    this.onlineMode = null; // null | 'host' | 'guest'
+    this.localSlot = 0;
+    this.onlineCallbacks = {};
+    this.nextNetId = 1;
+    this.firstHumanFinishAt = null;
+    this.finalStandings = null;
+    this.remoteEntities = {
+      proj: new Map(),
+      chk: new Map(),
+      trp: new Map(),
+    };
+
     this.initRacers();
     this.loadCourse(courseId, null, false);
     this.setVisible(false);
+  }
+
+  setOnlineCallbacks(cbs = {}) {
+    this.onlineCallbacks = cbs || {};
+  }
+
+  configureOnlineRacers(slots = [], localSlot = 0, mode = 'host') {
+    this.onlineMode = mode;
+    this.localSlot = Math.max(0, Math.min(this.racers.length - 1, Number(localSlot) || 0));
+    const slotMap = new Map();
+    for (const s of slots) {
+      if (s && typeof s.slot === 'number') slotMap.set(s.slot, s);
+    }
+    this.racers.forEach((r, idx) => {
+      const base = RACER_CONFIGS[idx];
+      const onlineEntry = slotMap.get(idx);
+      if (onlineEntry && !onlineEntry.isAI) {
+        r.isAI = false;
+        r.isRemoteHuman = idx !== this.localSlot;
+        r.name = onlineEntry.name || `プレイヤー${idx + 1}`;
+        r.disconnected = false;
+      } else {
+        r.isAI = true;
+        r.isRemoteHuman = false;
+        r.name = base.name;
+        r.disconnected = false;
+      }
+      r.hitLockTimer = 0;
+      r.netTarget = null;
+    });
+    this.player = this.racers[this.localSlot] || this.racers[0];
+  }
+
+  clearOnlineMode() {
+    this.onlineMode = null;
+    this.localSlot = 0;
+    this.firstHumanFinishAt = null;
+    this.finalStandings = null;
+    this._clearRemoteEntities();
+    this.racers.forEach((r, idx) => {
+      const base = RACER_CONFIGS[idx];
+      r.isAI = Boolean(base.isAI);
+      r.isRemoteHuman = false;
+      r.disconnected = false;
+      r.name = base.name;
+      r.hitLockTimer = 0;
+      r.netTarget = null;
+    });
+    this.player = this.racers[0];
+  }
+
+  convertRacerToAI(slotIdx, labelName = null) {
+    const r = this.racers[slotIdx];
+    if (!r || r === this.player) return;
+    r.isAI = true;
+    r.isRemoteHuman = false;
+    r.disconnected = true;
+    if (labelName) r.name = `${labelName} (AI)`;
+    else if (!r.name.endsWith('(AI)')) r.name = `${r.name} (AI)`;
+    if (this.onlineMode === 'host' && this.state === 'RACING') {
+      this._checkOnlineRaceCompletion();
+    }
+  }
+
+  _clearRemoteEntities() {
+    for (const group of ['proj', 'chk', 'trp']) {
+      const m = this.remoteEntities[group];
+      for (const ent of m.values()) {
+        if (ent.mesh && this.scene) this.scene.remove(ent.mesh);
+      }
+      m.clear();
+    }
+  }
+
+  _notifyOnlineEvent(type, detail) {
+    if (this.onlineMode === 'host' && typeof this.onlineCallbacks.onBroadcastEvent === 'function') {
+      this.onlineCallbacks.onBroadcastEvent(type, detail);
+    }
+  }
+
+  _notifyEffectApply(racer, patch) {
+    if (this.onlineMode !== 'host' || !racer || racer === this.player || racer.isAI) return;
+    const slot = this.racers.indexOf(racer);
+    if (slot >= 0 && typeof this.onlineCallbacks.onEffectApply === 'function') {
+      this.onlineCallbacks.onEffectApply(slot, patch);
+    }
   }
 
   recordItemHistory(entry) {
@@ -215,7 +316,15 @@ export class RaceManager {
     return [...this.itemHistory];
   }
 
+  _sfx(name, ...args) {
+    if (this.state === 'ATTRACT') return;
+    if (this.sound && typeof this.sound[name] === 'function') {
+      this.sound[name](...args);
+    }
+  }
+
   emitEvent(type, detail = null) {
+    if (this.state === 'ATTRACT') return;
     if (typeof this.onRaceEvent === 'function') {
       this.onRaceEvent(type, detail);
     }
@@ -276,16 +385,21 @@ export class RaceManager {
     for (const t of this.activeTraps) if (t.mesh) t.mesh.visible = this.visible;
   }
 
-  loadCourse(courseId = 'maebara', world = null, startCountdown = true) {
+  loadCourse(courseId = 'maebara', world = null, startMode = true) {
     this.currentCourseId = courseId || 'maebara';
     this.course = G.getCourse(this.currentCourseId);
     this.circuitSamples = this.course.samples;
     this.circuitLength = this.course.length;
     this.checkpoints = this.course.checkpoints;
     this.totalLaps = this.course.laps || 3;
+    this.openingTimer = 0;
+    this.openingDuration = 3.8;
     this.countdownTimer = 3.8;
     this.raceTime = 0;
-    this.state = startCountdown ? 'COUNTDOWN' : 'IDLE';
+    if (startMode === 'opening') this.state = 'OPENING';
+    else if (startMode === 'attract') this.state = 'ATTRACT';
+    else if (startMode === true || startMode === 'countdown') this.state = 'COUNTDOWN';
+    else this.state = 'IDLE';
     this.resultShown = false;
     this.isWrongWay = false;
     this.playerInkTimer = 0;
@@ -299,6 +413,9 @@ export class RaceManager {
     this.activeProjectiles = [];
     this.activeChickens = [];
     this.activeTraps = [];
+    this._clearRemoteEntities();
+    this.firstHumanFinishAt = null;
+    this.finalStandings = null;
 
     const s0 = this.circuitSamples[0];
     const th = Math.atan2(s0.tx, s0.tz);
@@ -314,7 +431,15 @@ export class RaceManager {
       const gy = groundH(gx, gz);
 
       r.x = gx; r.y = gy; r.z = gz; r.h = th;
-      r.vx = r.vz = r.vy = r.speed = 0;
+      if (this.state === 'ATTRACT') {
+        const initSpd = 15.0 + (5 - idx) * 0.7;
+        r.vx = Math.sin(th) * initSpd;
+        r.vz = Math.cos(th) * initSpd;
+        r.speed = initSpd;
+      } else {
+        r.vx = r.vz = r.speed = 0;
+      }
+      r.vy = 0;
       r.steer = r.pitch = r.roll = r.spin = r.shake = 0;
       r.grounded = true;
       r.drift = 0; r.driftDir = 0; r.driftTime = 0; r.miniTurboLevel = 0; r.driftMag = 0;
@@ -335,6 +460,8 @@ export class RaceManager {
       r.currentLapTime = 0;
       r.aiStuckTimer = 0; r.aiUnstuckTimer = 0;
       r.isOffCourse = false; r.courseDist = 0;
+      r.hitLockTimer = 0;
+      r.netTarget = null;
 
       if (r.carGroup) {
         r.carGroup.position.set(gx, gy, gz);
@@ -352,10 +479,23 @@ export class RaceManager {
     }
   }
 
+  startAttract(courseId = 'maebara', world = null) {
+    this.loadCourse(courseId, world, 'attract');
+    this.setVisible(true);
+  }
+
+  skipOpening(world = null) {
+    if (this.state !== 'OPENING') return false;
+    this.state = 'COUNTDOWN';
+    this.countdownTimer = 3.8;
+    this.syncGateLights(world, 3.8);
+    return true;
+  }
+
   syncGateLights(world, cd) {
     if (!world || !world.startGate || !world.startGate.lights) return;
     const lights = world.startGate.lights;
-    const go = this.state !== 'COUNTDOWN';
+    const go = this.state === 'RACING' || this.state === 'FINISHED';
     lights.forEach((l, i) => {
       let on = false;
       if (go) on = i === 3;
@@ -386,6 +526,30 @@ export class RaceManager {
     if (this.state === 'IDLE') return;
     if (this.playerInkTimer > 0) this.playerInkTimer = Math.max(0, this.playerInkTimer - dt);
 
+    // オンラインゲスト：自車のみローカル物理、他車・ワールド・進行はホスト配信を補間
+    if (this.onlineMode === 'guest') {
+      this._updateOnlineGuest(dt, playerInput, world, countdownDt);
+      return;
+    }
+
+    if (this.state === 'OPENING') {
+      this.openingTimer += countdownDt;
+      for (const r of this.racers) this.updateRacerVisuals(r, dt);
+      if (this.openingTimer >= this.openingDuration) {
+        this.skipOpening(world);
+      }
+      return;
+    }
+
+    if (this.state === 'ATTRACT') {
+      this.raceTime += dt;
+      this.updateRacers(dt, { attractAI: true });
+      this.updateItemsAndProjectiles(dt);
+      this.checkItemBoxCollisions(world);
+      this.updateRanks();
+      return;
+    }
+
     if (this.state === 'COUNTDOWN') {
       this.updateCountdown(countdownDt, playerInput, world);
       for (const r of this.racers) this.updateRacerVisuals(r, dt);
@@ -398,10 +562,117 @@ export class RaceManager {
       this.updateItemsAndProjectiles(dt);
       this.checkItemBoxCollisions(world);
       this.updateRanks();
+      if (
+        this.onlineMode === 'host' &&
+        this.firstHumanFinishAt !== null &&
+        this.raceTime - this.firstHumanFinishAt >= 15.0
+      ) {
+        this._finalizeOnlineRace();
+      }
     } else if (this.state === 'FINISHED') {
       this.raceTime += dt;
       this.updateRacers(dt, { thr: 0, brk: 0, str: 0, hb: 0, finishedCruise: true });
       this.updateItemsAndProjectiles(dt);
+    }
+  }
+
+  _updateOnlineGuest(dt, playerInput, world, countdownDt) {
+    if (this.state === 'COUNTDOWN') {
+      this.countdownTimer = Math.max(0, this.countdownTimer - countdownDt);
+      this.syncGateLights(world, this.countdownTimer);
+      for (const r of this.racers) this.updateRacerVisuals(r, dt);
+      return;
+    }
+
+    if (this.state === 'RACING' || this.state === 'FINISHED') {
+      this.raceTime += dt;
+      const p = this.player;
+      if (p) {
+        if (this.state === 'FINISHED' || p.finished || p.yamakasaTimer > 0) {
+          if (p.yamakasaTimer > 0) p.yamakasaTimer = Math.max(0, p.yamakasaTimer - dt);
+          this._interpolateRemoteRacer(p, dt);
+          this.updateRacerVisuals(p, dt);
+        } else {
+          this.updatePlayerRacer(p, dt, playerInput || {});
+          this.updateRacerPhysics(p, dt);
+          this.updateRacerVisuals(p, dt);
+        }
+        // 逆走・コース外判定のみ即時ローカル表示
+        const proj = G.getCoursePathProjection(p.x, p.z, this.course, p.h);
+        p.courseDist = proj.dist;
+        p.isOffCourse = proj.dist > (G.COURSE_WIDTH / 2 + 0.35);
+        const pfx = Math.sin(p.h), pfz = Math.cos(p.h);
+        const align = pfx * proj.tx + pfz * proj.tz;
+        this.isWrongWay = !(!p.isOffCourse && align > -0.2) && (align < -0.4 && p.speed > 2.0);
+      }
+
+      for (const r of this.racers) {
+        if (r === p) continue;
+        this._interpolateRemoteRacer(r, dt);
+        this.updateRacerVisuals(r, dt);
+      }
+      this._stepRemoteEntities(dt);
+    }
+  }
+
+  _interpolateRemoteRacer(r, dt) {
+    const tgt = r.netTarget;
+    if (!tgt) return;
+    const age = Math.min(0.14, Math.max(0, (performance.now() - tgt.receivedAt) / 1000));
+    const tx = tgt.x + tgt.vx * age;
+    const tz = tgt.z + tgt.vz * age;
+    const ty = groundH(tx, tz);
+    const kPos = 1 - Math.exp(-dt * 14);
+    const dist = Math.hypot(tx - r.x, tz - r.z);
+    if (dist > 28) {
+      r.x = tx; r.z = tz; r.y = ty; r.h = tgt.h;
+    } else {
+      r.x = lerp(r.x, tx, kPos);
+      r.z = lerp(r.z, tz, kPos);
+      r.y = lerp(r.y, ty, kPos);
+      r.h += angDiff(r.h, tgt.h) * kPos;
+    }
+    r.vx = tgt.vx;
+    r.vz = tgt.vz;
+    r.speed = lerp(r.speed, tgt.speed, kPos);
+    r.steer = lerp(r.steer, tgt.steer, kPos);
+    r.pitch = lerp(r.pitch, tgt.pitch, kPos);
+    r.roll = lerp(r.roll, tgt.roll, kPos);
+    r.spin += r.speed * dt / 0.34;
+    if (r.spinTimer > 0) r.h += 14.0 * dt;
+  }
+
+  _stepRemoteEntities(dt) {
+    for (const ent of this.remoteEntities.proj.values()) {
+      if (ent.kind === 'egg') {
+        ent.mesh.rotation.x += dt * 8;
+        ent.mesh.rotation.y += dt * 6;
+      } else {
+        ent.mesh.rotation.y += dt * 14;
+      }
+      if (ent.target) {
+        const k = 1 - Math.exp(-dt * 16);
+        ent.mesh.position.x = lerp(ent.mesh.position.x, ent.target.x, k);
+        ent.mesh.position.y = lerp(ent.mesh.position.y, ent.target.y, k);
+        ent.mesh.position.z = lerp(ent.mesh.position.z, ent.target.z, k);
+      }
+    }
+    for (const ent of this.remoteEntities.chk.values()) {
+      ent.walkTimer = (ent.walkTimer || 0) + dt;
+      if (ent.target) {
+        const k = 1 - Math.exp(-dt * 14);
+        ent.mesh.position.x = lerp(ent.mesh.position.x, ent.target.x, k);
+        ent.mesh.position.y = lerp(ent.mesh.position.y, ent.target.y, k);
+        ent.mesh.position.z = lerp(ent.mesh.position.z, ent.target.z, k);
+        ent.mesh.rotation.y += angDiff(ent.mesh.rotation.y, ent.target.h) * k;
+      }
+      if (ent.mesh.wingL) ent.mesh.wingL.rotation.z = Math.sin(ent.walkTimer * 12) * 0.4;
+      if (ent.mesh.wingR) ent.mesh.wingR.rotation.z = -Math.sin(ent.walkTimer * 12) * 0.4;
+    }
+    for (const ent of this.remoteEntities.trp.values()) {
+      if (ent.kind === 'charcoal_zone' && ent.mesh && ent.mesh.flame) {
+        ent.mesh.flame.scale.y = 0.8 + 0.3 * Math.sin(this.raceTime * 12);
+      }
     }
   }
 
@@ -422,6 +693,15 @@ export class RaceManager {
         this.player.boostTimer = 1.6;
         if (this.sound && this.sound.boost) this.sound.boost();
       }
+      if (this.onlineMode === 'host') {
+        for (const r of this.racers) {
+          if (!r.isAI && r !== this.player && r.inputThr > 0) {
+            r.boostTimer = 1.6;
+            this._notifyEffectApply(r, { boostTimer: 1.6, rocketStart: true });
+          }
+        }
+        this._notifyOnlineEvent('race_start', { rocketStart: false });
+      }
       this.emitEvent('race_start', { rocketStart });
     }
     this.syncGateLights(world, this.countdownTimer);
@@ -431,12 +711,22 @@ export class RaceManager {
     for (const r of this.racers) {
       if (r.isAI) {
         this.updateAIRacer(r, dt);
-      } else if (playerInput && playerInput.finishedCruise) {
+        this.updateRacerPhysics(r, dt);
+      } else if (playerInput && (playerInput.finishedCruise || playerInput.attractAI)) {
         this.updateAIRacer(r, dt);
+        this.updateRacerPhysics(r, dt);
+      } else if (this.onlineMode && r.finished) {
+        this.updateAIRacer(r, dt);
+        this.updateRacerPhysics(r, dt);
+      } else if (r === this.player) {
+        this.updatePlayerRacer(r, dt, playerInput || {});
+        this.updateRacerPhysics(r, dt);
+      } else if (this.onlineMode === 'host') {
+        this.updateRemoteHumanRacer(r, dt);
       } else {
         this.updatePlayerRacer(r, dt, playerInput || {});
+        this.updateRacerPhysics(r, dt);
       }
-      this.updateRacerPhysics(r, dt);
       this.updateRacerVisuals(r, dt);
       this.updateProgressAndCheckpoints(r, dt);
     }
@@ -448,13 +738,44 @@ export class RaceManager {
     }
   }
 
+  updateRemoteHumanRacer(r, dt) {
+    if (r.hitLockTimer > 0) r.hitLockTimer = Math.max(0, r.hitLockTimer - dt);
+    if (r.yamakasaTimer > 0) {
+      this.updateRacerPhysics(r, dt);
+      return;
+    }
+    if (r.boostTimer > 0) r.boostTimer = Math.max(0, r.boostTimer - dt);
+    if (r.invincibleTimer > 0) r.invincibleTimer = Math.max(0, r.invincibleTimer - dt);
+    if (r.giantTimer > 0) r.giantTimer = Math.max(0, r.giantTimer - dt);
+    if (r.porkTimer > 0) r.porkTimer = Math.max(0, r.porkTimer - dt);
+    if (r.charcoalSlowTimer > 0) r.charcoalSlowTimer = Math.max(0, r.charcoalSlowTimer - dt);
+    if (r.squashTimer > 0) r.squashTimer = Math.max(0, r.squashTimer - dt);
+    if (r.spinTimer > 0) {
+      r.spinTimer = Math.max(0, r.spinTimer - dt);
+      r.h += 14.0 * dt;
+      r.vx *= Math.max(0, 1 - 3.0 * dt);
+      r.vz *= Math.max(0, 1 - 3.0 * dt);
+    }
+    r.x += r.vx * dt;
+    r.z += r.vz * dt;
+    r.y = groundH(r.x, r.z);
+    r.spin += r.speed * dt / 0.34;
+    r.shake = Math.max(0, (r.shake || 0) - dt * 1.8);
+  }
+
   updatePlayerRacer(r, dt, input) {
     const brk = input.brk ? 1 : 0;
 
     // アイテム使用（キーボード Shift/L または画面アイテムスロットタップ）
     if (input.useItem && !r.itemUsed) {
       r.itemUsed = true;
-      this.useItem(r, brk > 0);
+      if (this.onlineMode === 'guest') {
+        if (r.item && !r.itemRolling && typeof this.onlineCallbacks.onGuestRequestUseItem === 'function') {
+          this.onlineCallbacks.onGuestRequestUseItem(brk > 0);
+        }
+      } else {
+        this.useItem(r, brk > 0);
+      }
     }
     if (!input.useItem) {
       r.itemUsed = false;
@@ -952,43 +1273,75 @@ export class RaceManager {
             r.currentLapTime = 0;
             r.passedCpCount = 0;
 
-            if (r === this.player) {
+            if (!r.isAI) {
               const completedLapTime = r.lapTimes[r.lap - 1] || 0;
-              const isBestLap =
-                r.lap >= 2 && completedLapTime > 0 && completedLapTime < this.playerBestLapTime;
-              if (completedLapTime > 0 && completedLapTime < this.playerBestLapTime) {
-                this.playerBestLapTime = completedLapTime;
-              }
-              if (this.sound && this.sound.lap) this.sound.lap(r.lap === this.totalLaps - 1);
-              if (r.lap < this.totalLaps) {
-                this.emitEvent('lap_complete', {
+              if (r === this.player) {
+                const isBestLap =
+                  r.lap >= 2 && completedLapTime > 0 && completedLapTime < this.playerBestLapTime;
+                if (completedLapTime > 0 && completedLapTime < this.playerBestLapTime) {
+                  this.playerBestLapTime = completedLapTime;
+                }
+                if (this.sound && this.sound.lap) this.sound.lap(r.lap === this.totalLaps - 1);
+                if (r.lap < this.totalLaps) {
+                  this.emitEvent('lap_complete', {
+                    racerId: r.id,
+                    racerName: r.name,
+                    isPlayer: true,
+                    lap: r.lap,
+                    totalLaps: this.totalLaps,
+                    isFinalLap: r.lap === this.totalLaps - 1,
+                    lapTime: Math.round(completedLapTime * 100) / 100,
+                    isBestLap,
+                  });
+                }
+              } else if (this.onlineMode === 'host' && r.lap < this.totalLaps) {
+                this._notifyOnlineEvent('lap_complete', {
+                  slot: this.racers.indexOf(r),
                   racerId: r.id,
                   racerName: r.name,
-                  isPlayer: true,
                   lap: r.lap,
                   totalLaps: this.totalLaps,
                   isFinalLap: r.lap === this.totalLaps - 1,
                   lapTime: Math.round(completedLapTime * 100) / 100,
-                  isBestLap,
                 });
               }
             }
 
             if (r.lap >= this.totalLaps) {
-              r.finished = true;
-              r.finishTime = this.raceTime;
-              r.totalProgress = this.totalLaps * this.circuitLength + Math.max(0, 1000 - r.finishTime);
-              if (r === this.player) {
-                this.updateRanks();
-                this.state = 'FINISHED';
-                if (this.sound && this.sound.cheer) this.sound.cheer();
-                this.emitEvent('race_finish', {
-                  racerId: r.id,
-                  racerName: r.name,
-                  isPlayer: true,
-                  rank: r.rank,
-                  finishTime: r.finishTime,
-                });
+              if (this.state === 'ATTRACT') {
+                r.lap = 0;
+              } else {
+                r.finished = true;
+                r.finishTime = this.raceTime;
+                r.totalProgress = this.totalLaps * this.circuitLength + Math.max(0, 1000 - r.finishTime);
+                if (!r.isAI) {
+                  this.updateRanks();
+                  if (r === this.player) {
+                    this._sfx('cheer');
+                    this.emitEvent('race_finish', {
+                      racerId: r.id,
+                      racerName: r.name,
+                      isPlayer: true,
+                      rank: r.rank,
+                      finishTime: r.finishTime,
+                    });
+                  }
+                  if (this.onlineMode === 'host') {
+                    if (this.firstHumanFinishAt === null) {
+                      this.firstHumanFinishAt = this.raceTime;
+                    }
+                    this._notifyOnlineEvent('race_finish', {
+                      slot: this.racers.indexOf(r),
+                      racerId: r.id,
+                      racerName: r.name,
+                      rank: r.rank,
+                      finishTime: r.finishTime,
+                    });
+                    this._checkOnlineRaceCompletion();
+                  } else {
+                    this.state = 'FINISHED';
+                  }
+                }
               }
             }
           }
@@ -1034,14 +1387,18 @@ export class RaceManager {
       if (r1.giantTimer > 0 && r2.giantTimer <= 0) {
         r2.spinTimer = 1.6; r2.squashTimer = 2.4;
         r2.vx += nx * 18; r2.vz += nz * 18;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r2.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r2, { spinTimer: 1.6, squashTimer: 2.4, vx: r2.vx, vz: r2.vz, source: 'milk', attackerId: r1.id, attackerName: r1.name });
         emitCollisionHit(r1, r2, 'milk');
         return;
       }
       if (r2.giantTimer > 0 && r1.giantTimer <= 0) {
         r1.spinTimer = 1.6; r1.squashTimer = 2.4;
         r1.vx -= nx * 18; r1.vz -= nz * 18;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r1.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r1, { spinTimer: 1.6, squashTimer: 2.4, vx: r1.vx, vz: r1.vz, source: 'milk', attackerId: r2.id, attackerName: r2.name });
         emitCollisionHit(r2, r1, 'milk');
         return;
       }
@@ -1049,14 +1406,18 @@ export class RaceManager {
       if (r1.yamakasaTimer > 0 && r2.yamakasaTimer <= 0) {
         r2.spinTimer = 1.8;
         r2.vx += nx * 26; r2.vz += nz * 26;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r2.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r2, { spinTimer: 1.8, vx: r2.vx, vz: r2.vz, source: 'yamakasa', attackerId: r1.id, attackerName: r1.name });
         emitCollisionHit(r1, r2, 'yamakasa');
         return;
       }
       if (r2.yamakasaTimer > 0 && r1.yamakasaTimer <= 0) {
         r1.spinTimer = 1.8;
         r1.vx -= nx * 26; r1.vz -= nz * 26;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r1.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r1, { spinTimer: 1.8, vx: r1.vx, vz: r1.vz, source: 'yamakasa', attackerId: r2.id, attackerName: r2.name });
         emitCollisionHit(r2, r1, 'yamakasa');
         return;
       }
@@ -1064,14 +1425,18 @@ export class RaceManager {
       if (r1.porkTimer > 0 && r2.porkTimer <= 0) {
         r2.spinTimer = 1.4;
         r2.vx += nx * 22; r2.vz += nz * 22;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r2.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r2, { spinTimer: 1.4, vx: r2.vx, vz: r2.vz, source: 'pork', attackerId: r1.id, attackerName: r1.name });
         emitCollisionHit(r1, r2, 'pork');
         return;
       }
       if (r2.porkTimer > 0 && r1.porkTimer <= 0) {
         r1.spinTimer = 1.4;
         r1.vx -= nx * 22; r1.vz -= nz * 22;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r1.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r1, { spinTimer: 1.4, vx: r1.vx, vz: r1.vz, source: 'pork', attackerId: r2.id, attackerName: r2.name });
         emitCollisionHit(r2, r1, 'pork');
         return;
       }
@@ -1079,14 +1444,18 @@ export class RaceManager {
       if (r1.invincibleTimer > 0 && r2.invincibleTimer <= 0) {
         r2.spinTimer = 1.4;
         r2.vx += nx * 18; r2.vz += nz * 18;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r2.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r2, { spinTimer: 1.4, vx: r2.vx, vz: r2.vz, source: 'bream', attackerId: r1.id, attackerName: r1.name });
         emitCollisionHit(r1, r2, 'bream');
         return;
       }
       if (r2.invincibleTimer > 0 && r1.invincibleTimer <= 0) {
         r1.spinTimer = 1.4;
         r1.vx -= nx * 18; r1.vz -= nz * 18;
-        if (this.sound && this.sound.hit) this.sound.hit();
+        r1.hitLockTimer = 0.25;
+        this._sfx('hit');
+        this._notifyEffectApply(r1, { spinTimer: 1.4, vx: r1.vx, vz: r1.vz, source: 'bream', attackerId: r2.id, attackerName: r2.name });
         emitCollisionHit(r2, r1, 'bream');
         return;
       }
@@ -1112,8 +1481,9 @@ export class RaceManager {
           b.active = false;
           b.respawnTimer = 4.5;
           this.startItemRoulette(r);
-          if (r === this.player && this.sound && this.sound.itemBox) {
-            this.sound.itemBox();
+          if (r === this.player) this._sfx('itemBox');
+          else if (!r.isAI && this.onlineMode === 'host') {
+            this._notifyOnlineEvent('item_box', { slot: this.racers.indexOf(r) });
           }
           break;
         }
@@ -1148,8 +1518,9 @@ export class RaceManager {
           r.itemRolling = false;
           r.item = r.itemNext;
           r.itemRollDisplay = null;
-          if (r === this.player && this.sound && this.sound.itemGet) {
-            this.sound.itemGet();
+          if (r === this.player) this._sfx('itemGet');
+          else if (!r.isAI && this.onlineMode === 'host') {
+            this._notifyOnlineEvent('item_get', { slot: this.racers.indexOf(r), item: r.item });
           }
         }
       }
@@ -1177,6 +1548,15 @@ export class RaceManager {
       item: it,
       backwards: Boolean(isBackwards),
     });
+    if (this.onlineMode === 'host') {
+      this._notifyOnlineEvent('item_use', {
+        slot: this.racers.indexOf(r),
+        racerId: r.id,
+        racerName: r.name,
+        item: it,
+        backwards: Boolean(isBackwards),
+      });
+    }
 
     const fx = Math.sin(r.h), fz = Math.cos(r.h);
 
@@ -1185,6 +1565,7 @@ export class RaceManager {
       eggMesh.position.set(r.x + fx * 2.0, r.y + 1.2, r.z + fz * 2.0);
       this.scene.add(eggMesh);
       this.activeProjectiles.push({
+        netId: this.nextNetId++,
         type: 'egg',
         mesh: eggMesh,
         x: r.x + fx * 2.0, y: r.y + 1.2, z: r.z + fz * 2.0,
@@ -1193,7 +1574,7 @@ export class RaceManager {
         vy: 8.5,
         owner: r,
       });
-      if (this.sound && this.sound.throw) this.sound.throw();
+      this._sfx('throw');
     } else if (it === 'oyster') {
       const shellMesh = createOysterShellMesh();
       if (isBackwards) {
@@ -1201,6 +1582,7 @@ export class RaceManager {
         shellMesh.position.set(bx, groundH(bx, bz) + 0.2, bz);
         this.scene.add(shellMesh);
         this.activeTraps.push({
+          netId: this.nextNetId++,
           type: 'oyster_trap',
           mesh: shellMesh,
           x: bx, y: groundH(bx, bz), z: bz,
@@ -1211,6 +1593,7 @@ export class RaceManager {
         shellMesh.position.set(r.x + fx * 2.2, r.y + 0.4, r.z + fz * 2.2);
         this.scene.add(shellMesh);
         this.activeProjectiles.push({
+          netId: this.nextNetId++,
           type: 'oyster_shell',
           mesh: shellMesh,
           x: r.x + fx * 2.2, y: r.y + 0.4, z: r.z + fz * 2.2,
@@ -1220,21 +1603,25 @@ export class RaceManager {
           owner: r,
         });
       }
-      if (this.sound && this.sound.throw) this.sound.throw();
+      this._sfx('throw');
     } else if (it === 'salt') {
       r.boostTimer = 3.0;
-      if (this.sound && this.sound.boost) this.sound.boost();
+      this._sfx('boost');
+      this._notifyEffectApply(r, { boostTimer: 3.0, source: 'salt' });
     } else if (it === 'bream') {
       r.invincibleTimer = 7.0;
-      if (this.sound && this.sound.star) this.sound.star();
+      this._sfx('star');
+      this._notifyEffectApply(r, { invincibleTimer: 7.0, source: 'bream' });
     } else if (it === 'milk') {
       r.giantTimer = 8.0;
       r.boostTimer = Math.max(r.boostTimer, 2.0);
-      if (this.sound && this.sound.giant) this.sound.giant();
+      this._sfx('giant');
+      this._notifyEffectApply(r, { giantTimer: 8.0, boostTimer: r.boostTimer, source: 'milk' });
     } else if (it === 'yamakasa') {
       r.yamakasaTimer = 6.0;
       r.invincibleTimer = 6.0;
-      if (this.sound && this.sound.yamakasa) this.sound.yamakasa();
+      this._sfx('yamakasa');
+      this._notifyEffectApply(r, { yamakasaTimer: 6.0, invincibleTimer: 6.0, source: 'yamakasa' });
     } else if (it === 'amaou') {
       const amaouMesh = createAmaouMesh();
       const bx = isBackwards ? (r.x - fx * 2.8) : (r.x + fx * 3.6);
@@ -1243,27 +1630,31 @@ export class RaceManager {
       amaouMesh.position.set(bx, by, bz);
       this.scene.add(amaouMesh);
       this.activeTraps.push({
+        netId: this.nextNetId++,
         type: 'amaou_trap',
         mesh: amaouMesh,
         x: bx, y: by, z: bz,
         life: 30.0,
         owner: r,
       });
-      if (this.sound && this.sound.throw) this.sound.throw();
+      this._sfx('throw');
     } else if (it === 'squid') {
       this.racers.forEach((other) => {
         if (other === r) return;
         const isTarget = (!r.isAI) || (other.totalProgress > r.totalProgress);
         if (isTarget) {
           if (other === this.player) this.playerInkTimer = 5.0;
-          else other.aiSquidBlindTimer = 5.0;
+          else if (!other.isAI && this.onlineMode === 'host') {
+            this._notifyEffectApply(other, { inkTimer: 5.0, source: 'squid', attackerName: r.name });
+          } else other.aiSquidBlindTimer = 5.0;
         }
       });
-      if (this.sound && this.sound.squidInk) this.sound.squidInk();
+      this._sfx('squidInk');
     } else if (it === 'pork') {
       r.porkTimer = 2.0;
       r.boostTimer = Math.max(r.boostTimer, 2.0);
-      if (this.sound && this.sound.porkDash) this.sound.porkDash();
+      this._sfx('porkDash');
+      this._notifyEffectApply(r, { porkTimer: 2.0, boostTimer: r.boostTimer, source: 'pork' });
     } else if (it === 'charcoal') {
       const charMesh = createCharcoalMesh();
       const cx = isBackwards ? (r.x - fx * 2.8) : (r.x + fx * 5.5);
@@ -1272,6 +1663,7 @@ export class RaceManager {
       charMesh.position.set(cx, cy, cz);
       this.scene.add(charMesh);
       this.activeTraps.push({
+        netId: this.nextNetId++,
         type: 'charcoal_zone',
         mesh: charMesh,
         x: cx, y: cy, z: cz,
@@ -1279,7 +1671,7 @@ export class RaceManager {
         life: 15.0,
         owner: r,
       });
-      if (this.sound && this.sound.charcoalSizzle) this.sound.charcoalSizzle();
+      this._sfx('charcoalSizzle');
     } else if (it === 'meoto') {
       const meotoMesh = createMiniMeotoMesh();
       const mx = isBackwards ? (r.x - fx * 3.5) : (r.x + fx * 4.5);
@@ -1289,21 +1681,24 @@ export class RaceManager {
       meotoMesh.rotation.y = r.h + Math.PI / 2;
       this.scene.add(meotoMesh);
       this.activeTraps.push({
+        netId: this.nextNetId++,
         type: 'meoto_rock',
         mesh: meotoMesh,
         x: mx, y: my, z: mz,
+        rotY: meotoMesh.rotation.y,
         radius: 2.4,
         life: 25.0,
         owner: r,
       });
-      if (this.sound && this.sound.rockThud) this.sound.rockThud();
+      this._sfx('rockThud');
     } else if (it === 'vege') {
       r.spinTimer = 0;
       r.squashTimer = 0;
       r.charcoalSlowTimer = 0;
       r.speed = Math.max(r.speed, 22.0);
       r.boostTimer = Math.max(r.boostTimer, 1.6);
-      if (this.sound && this.sound.vegeCrunch) this.sound.vegeCrunch();
+      this._sfx('vegeCrunch');
+      this._notifyEffectApply(r, { spinTimer: 0, squashTimer: 0, charcoalSlowTimer: 0, speedMin: 22.0, boostTimer: r.boostTimer, source: 'vege' });
     }
   }
 
@@ -1354,6 +1749,7 @@ export class RaceManager {
             };
             this.recordItemHistory({ kind: 'miss', ...missInfo });
             this.emitEvent('item_miss', missInfo);
+            if (this.onlineMode === 'host') this._notifyOnlineEvent('item_miss', missInfo);
           }
           this.scene.remove(p.mesh);
           this.activeProjectiles.splice(i, 1);
@@ -1383,11 +1779,11 @@ export class RaceManager {
           ch.didHit = true;
           if (r.giantTimer > 0 || r.yamakasaTimer > 0) {
             ch.life = 0;
-            if (this.sound && this.sound.cluck) this.sound.cluck();
+            this._sfx('cluck');
           } else {
             this.hitRacer(r, 'egg', ch.owner || null);
             ch.life = 0;
-            if (this.sound && this.sound.cluck) this.sound.cluck();
+            this._sfx('cluck');
           }
           break;
         }
@@ -1429,7 +1825,7 @@ export class RaceManager {
             if (r.giantTimer > 0 || r.yamakasaTimer > 0) tr.life = 0;
             else {
               this.hitRacer(r, 'amaou', tr.owner);
-              if (this.sound && this.sound.amaouSlip) this.sound.amaouSlip();
+              this._sfx('amaouSlip');
               tr.life = 0;
             }
             break;
@@ -1449,7 +1845,7 @@ export class RaceManager {
           if (d < (r.giantTimer > 0 || r.yamakasaTimer > 0 ? 3.6 : tr.radius)) {
             if (r.giantTimer > 0 || r.yamakasaTimer > 0) {
               tr.life = 0;
-              if (this.sound && this.sound.rockThud) this.sound.rockThud();
+              this._sfx('rockThud');
               break;
             } else {
               const wasMoving = Math.abs(r.speed) > 4.0;
@@ -1461,14 +1857,19 @@ export class RaceManager {
               const nz = (r.z - tr.z) / (d || 1);
               r.x += nx * pen;
               r.z += nz * pen;
-              if (this.sound && this.sound.rockThud) this.sound.rockThud();
+              r.hitLockTimer = 0.25;
+              this._notifyEffectApply(r, { vx: r.vx, vz: r.vz, speedScale: 0, source: 'meoto' });
+              this._sfx('rockThud');
               if (wasMoving) {
-                this.emitEvent('crash', {
+                const crashDetail = {
+                  targetSlot: this.racers.indexOf(r),
                   targetId: r.id,
                   targetName: r.name,
                   targetIsPlayer: !r.isAI,
                   source: 'meoto',
-                });
+                };
+                this.emitEvent('crash', crashDetail);
+                if (this.onlineMode === 'host') this._notifyOnlineEvent('crash', crashDetail);
               }
             }
           }
@@ -1487,6 +1888,7 @@ export class RaceManager {
     chMesh.position.set(x, y, z);
     this.scene.add(chMesh);
     this.activeChickens.push({
+      netId: this.nextNetId++,
       mesh: chMesh,
       x, y, z,
       h: Math.random() * Math.PI * 2,
@@ -1496,15 +1898,19 @@ export class RaceManager {
       owner,
       didHit: false,
     });
-    if (this.sound && this.sound.cluck) this.sound.cluck();
+    this._sfx('cluck');
   }
 
   hitRacer(r, source = 'item', attacker = null) {
     if (r.invincibleTimer > 0 || r.yamakasaTimer > 0 || r.giantTimer > 0) return;
     r.spinTimer = 1.3;
     r.speed *= 0.2;
-    if (this.sound && this.sound.hit) this.sound.hit();
+    r.vx *= 0.2;
+    r.vz *= 0.2;
+    r.hitLockTimer = 0.25;
+    this._sfx('hit');
     const hitDetail = {
+      targetSlot: this.racers.indexOf(r),
       targetId: r.id,
       targetName: r.name,
       targetIsPlayer: !r.isAI,
@@ -1513,8 +1919,18 @@ export class RaceManager {
       attackerName: attacker?.name || null,
       attackerIsPlayer: attacker ? !attacker.isAI : false,
     };
+    this._notifyEffectApply(r, {
+      spinTimer: 1.3,
+      speedScale: 0.2,
+      source,
+      attackerId: attacker?.id || null,
+      attackerName: attacker?.name || null,
+    });
     this.recordItemHistory({ kind: 'hit', item: source, ...hitDetail });
     this.emitEvent('item_hit', hitDetail);
+    if (this.onlineMode === 'host') {
+      this._notifyOnlineEvent('item_hit', hitDetail);
+    }
   }
 
   updateRanks() {
@@ -1527,5 +1943,331 @@ export class RaceManager {
     sorted.forEach((r, idx) => {
       r.rank = idx + 1;
     });
+  }
+
+  // ---------- オンライン同期用 API（ホスト / ゲスト） ----------
+  _checkOnlineRaceCompletion() {
+    if (this.onlineMode !== 'host' || this.state !== 'RACING') return;
+    const activeHumans = this.racers.filter((x) => !x.isAI);
+    if (activeHumans.length === 0 || activeHumans.every((x) => x.finished)) {
+      this._finalizeOnlineRace();
+    }
+  }
+
+  _finalizeOnlineRace() {
+    if (this.state === 'FINISHED') return;
+    this.updateRanks();
+    this.state = 'FINISHED';
+    const sorted = [...this.racers].sort((a, b) => a.rank - b.rank);
+    const leaderTime = sorted[0]?.finishTime || this.raceTime;
+    this.finalStandings = sorted.map((r, idx) => {
+      let finishTime = r.finished && r.finishTime > 0 ? r.finishTime : 0;
+      let isEstimated = false;
+      if (!finishTime) {
+        const remDist = Math.max(5, this.totalLaps * this.circuitLength - r.totalProgress);
+        finishTime = this.raceTime + remDist / 24.0;
+        isEstimated = true;
+      }
+      const diff = idx === 0 || isEstimated ? 0 : Math.max(0, finishTime - leaderTime);
+      return {
+        slot: this.racers.indexOf(r),
+        id: r.id,
+        name: r.name,
+        rank: r.rank,
+        isAI: Boolean(r.isAI),
+        finished: Boolean(r.finished),
+        finishTime: Math.round(finishTime * 100) / 100,
+        isEstimated,
+        diff: Math.round(diff * 10) / 10,
+      };
+    });
+    if (typeof this.onlineCallbacks.onHostRaceOver === 'function') {
+      this.onlineCallbacks.onHostRaceOver(this.finalStandings);
+    }
+  }
+
+  buildLocalClientPacket() {
+    const p = this.player;
+    if (!p) return null;
+    return {
+      type: 'CLIENT_STATE',
+      x: +p.x.toFixed(3),
+      y: +p.y.toFixed(3),
+      z: +p.z.toFixed(3),
+      h: +p.h.toFixed(4),
+      vx: +p.vx.toFixed(2),
+      vz: +p.vz.toFixed(2),
+      spd: +p.speed.toFixed(2),
+      str: +p.steer.toFixed(3),
+      pt: +p.pitch.toFixed(3),
+      rl: +p.roll.toFixed(3),
+      dr: p.drift ? 1 : 0,
+      mt: p.miniTurboLevel || 0,
+      thr: p.inputThr ? 1 : 0,
+    };
+  }
+
+  applyClientState(slot, msg) {
+    if (this.onlineMode !== 'host') return;
+    const r = this.racers[slot];
+    if (!r || r.isAI || r === this.player || r.finished) return;
+    if (typeof msg.thr === 'number') r.inputThr = msg.thr;
+    if (this.state === 'COUNTDOWN') return;
+    if (r.yamakasaTimer > 0 || (r.hitLockTimer || 0) > 0) return;
+
+    if (Number.isFinite(msg.x) && Number.isFinite(msg.z)) {
+      r.x = msg.x;
+      r.y = Number.isFinite(msg.y) ? msg.y : groundH(msg.x, msg.z);
+      r.z = msg.z;
+    }
+    if (Number.isFinite(msg.h) && r.spinTimer <= 0) r.h = msg.h;
+    if (Number.isFinite(msg.vx)) r.vx = msg.vx;
+    if (Number.isFinite(msg.vz)) r.vz = msg.vz;
+    if (Number.isFinite(msg.spd)) r.speed = msg.spd;
+    if (Number.isFinite(msg.str)) r.steer = msg.str;
+    if (Number.isFinite(msg.pt)) r.pitch = msg.pt;
+    if (Number.isFinite(msg.rl)) r.roll = msg.rl;
+    if (typeof msg.dr === 'number') r.drift = msg.dr;
+    if (typeof msg.mt === 'number') r.miniTurboLevel = msg.mt;
+  }
+
+  buildHostSyncSnapshot(world = null) {
+    const inactiveBoxes = [];
+    if (world && Array.isArray(world.itemBoxes)) {
+      world.itemBoxes.forEach((b, idx) => {
+        if (!b.active) inactiveBoxes.push(idx);
+      });
+    }
+    return {
+      type: 'STATE_SYNC',
+      st: this.state,
+      t: +this.raceTime.toFixed(3),
+      cd: +this.countdownTimer.toFixed(3),
+      racers: this.racers.map((r) => ({
+        x: +r.x.toFixed(2),
+        y: +r.y.toFixed(2),
+        z: +r.z.toFixed(2),
+        h: +r.h.toFixed(3),
+        vx: +r.vx.toFixed(2),
+        vz: +r.vz.toFixed(2),
+        spd: +r.speed.toFixed(2),
+        str: +r.steer.toFixed(2),
+        pt: +r.pitch.toFixed(2),
+        rl: +r.roll.toFixed(2),
+        dr: r.drift ? 1 : 0,
+        mt: r.miniTurboLevel || 0,
+        lap: r.lap,
+        rnk: r.rank,
+        fin: r.finished ? 1 : 0,
+        ft: +r.finishTime.toFixed(2),
+        itm: r.item || null,
+        rlg: r.itemRolling ? 1 : 0,
+        rld: r.itemRollDisplay || null,
+        spn: +r.spinTimer.toFixed(2),
+        bst: +r.boostTimer.toFixed(2),
+        inv: +r.invincibleTimer.toFixed(2),
+        gnt: +r.giantTimer.toFixed(2),
+        ymk: +r.yamakasaTimer.toFixed(2),
+        prk: +r.porkTimer.toFixed(2),
+        chr: +r.charcoalSlowTimer.toFixed(2),
+        sqs: +r.squashTimer.toFixed(2),
+        ai: r.isAI ? 1 : 0,
+      })),
+      boxes: inactiveBoxes,
+      proj: this.activeProjectiles.map((p) => ({
+        id: p.netId,
+        t: p.type,
+        x: +p.x.toFixed(2),
+        y: +p.y.toFixed(2),
+        z: +p.z.toFixed(2),
+      })),
+      chk: this.activeChickens.map((c) => ({
+        id: c.netId,
+        x: +c.x.toFixed(2),
+        y: +c.y.toFixed(2),
+        z: +c.z.toFixed(2),
+        h: +c.h.toFixed(2),
+      })),
+      trp: this.activeTraps.map((tr) => ({
+        id: tr.netId,
+        t: tr.type,
+        x: +tr.x.toFixed(2),
+        y: +tr.y.toFixed(2),
+        z: +tr.z.toFixed(2),
+        ry: tr.rotY ? +tr.rotY.toFixed(2) : 0,
+      })),
+    };
+  }
+
+  applyHostSyncSnapshot(snap, world = null) {
+    if (this.onlineMode !== 'guest' || !snap) return;
+    if (snap.st && snap.st !== 'FINISHED') {
+      if (this.state === 'COUNTDOWN' && snap.st === 'RACING') {
+        this.state = 'RACING';
+        this._sfx('beepGo');
+      } else {
+        this.state = snap.st;
+      }
+    }
+    if (Number.isFinite(snap.t)) this.raceTime = snap.t;
+    if (Number.isFinite(snap.cd)) this.countdownTimer = snap.cd;
+    if (this.state === 'COUNTDOWN') this.syncGateLights(world, this.countdownTimer);
+
+    const now = performance.now();
+    if (Array.isArray(snap.racers)) {
+      snap.racers.forEach((sr, idx) => {
+        const r = this.racers[idx];
+        if (!r || !sr) return;
+        r.isAI = Boolean(sr.ai);
+        r.lap = sr.lap;
+        r.rank = sr.rnk;
+        r.finished = Boolean(sr.fin);
+        r.finishTime = sr.ft || 0;
+        r.item = sr.itm;
+        r.itemRolling = Boolean(sr.rlg);
+        r.itemRollDisplay = sr.rld;
+
+        if (r === this.player) {
+          r.boostTimer = sr.bst;
+          r.invincibleTimer = sr.inv;
+          r.giantTimer = sr.gnt;
+          r.yamakasaTimer = sr.ymk;
+          r.porkTimer = sr.prk;
+          r.charcoalSlowTimer = sr.chr;
+          r.squashTimer = sr.sqs;
+          if (sr.spn > 0 && r.spinTimer <= 0) r.spinTimer = sr.spn;
+          if (r.yamakasaTimer > 0 || r.finished) {
+            r.netTarget = {
+              x: sr.x, y: sr.y, z: sr.z, h: sr.h,
+              vx: sr.vx, vz: sr.vz, speed: sr.spd,
+              steer: sr.str, pitch: sr.pt, roll: sr.rl,
+              receivedAt: now,
+            };
+          }
+        } else {
+          r.drift = sr.dr;
+          r.miniTurboLevel = sr.mt;
+          r.spinTimer = sr.spn;
+          r.boostTimer = sr.bst;
+          r.invincibleTimer = sr.inv;
+          r.giantTimer = sr.gnt;
+          r.yamakasaTimer = sr.ymk;
+          r.porkTimer = sr.prk;
+          r.charcoalSlowTimer = sr.chr;
+          r.squashTimer = sr.sqs;
+          r.netTarget = {
+            x: sr.x, y: sr.y, z: sr.z, h: sr.h,
+            vx: sr.vx, vz: sr.vz, speed: sr.spd,
+            steer: sr.str, pitch: sr.pt, roll: sr.rl,
+            receivedAt: now,
+          };
+        }
+      });
+    }
+
+    if (world && Array.isArray(world.itemBoxes)) {
+      const inactiveSet = new Set(Array.isArray(snap.boxes) ? snap.boxes : []);
+      world.itemBoxes.forEach((b, idx) => {
+        const shouldActive = !inactiveSet.has(idx);
+        if (!shouldActive) {
+          b.active = false;
+          b.respawnTimer = 5.0;
+        } else {
+          b.active = true;
+          b.respawnTimer = 0;
+        }
+      });
+    }
+
+    this._syncRemoteEntityMap(this.remoteEntities.proj, snap.proj || [], (item) => {
+      const mesh = item.t === 'egg' ? createEggMesh() : createOysterShellMesh();
+      mesh.position.set(item.x, item.y, item.z);
+      this.scene.add(mesh);
+      return { mesh, kind: item.t, target: { x: item.x, y: item.y, z: item.z } };
+    });
+
+    this._syncRemoteEntityMap(this.remoteEntities.chk, snap.chk || [], (item) => {
+      const mesh = createChickenMesh();
+      mesh.position.set(item.x, item.y, item.z);
+      mesh.rotation.y = item.h || 0;
+      this.scene.add(mesh);
+      return { mesh, walkTimer: 0, target: { x: item.x, y: item.y, z: item.z, h: item.h || 0 } };
+    });
+
+    this._syncRemoteEntityMap(this.remoteEntities.trp, snap.trp || [], (item) => {
+      let mesh;
+      if (item.t === 'oyster_trap') mesh = createOysterShellMesh();
+      else if (item.t === 'amaou_trap') mesh = createAmaouMesh();
+      else if (item.t === 'charcoal_zone') mesh = createCharcoalMesh();
+      else mesh = createMiniMeotoMesh();
+      mesh.position.set(item.x, item.y, item.z);
+      if (item.ry) mesh.rotation.y = item.ry;
+      this.scene.add(mesh);
+      return { mesh, kind: item.t, target: { x: item.x, y: item.y, z: item.z } };
+    });
+  }
+
+  _syncRemoteEntityMap(map, list, factoryFn) {
+    const keep = new Set();
+    for (const item of list) {
+      keep.add(item.id);
+      let ent = map.get(item.id);
+      if (!ent) {
+        ent = factoryFn(item);
+        map.set(item.id, ent);
+      } else if (ent.target) {
+        ent.target.x = item.x;
+        ent.target.y = item.y;
+        ent.target.z = item.z;
+        if (typeof item.h === 'number') ent.target.h = item.h;
+      }
+    }
+    for (const [id, ent] of map.entries()) {
+      if (!keep.has(id)) {
+        if (ent.mesh && this.scene) this.scene.remove(ent.mesh);
+        map.delete(id);
+      }
+    }
+  }
+
+  applyOnlineEffect(patch) {
+    const p = this.player;
+    if (!p || !patch) return;
+    if (typeof patch.spinTimer === 'number') p.spinTimer = patch.spinTimer;
+    if (typeof patch.squashTimer === 'number') p.squashTimer = patch.squashTimer;
+    if (typeof patch.charcoalSlowTimer === 'number') p.charcoalSlowTimer = patch.charcoalSlowTimer;
+    if (typeof patch.boostTimer === 'number') p.boostTimer = patch.boostTimer;
+    if (typeof patch.invincibleTimer === 'number') p.invincibleTimer = patch.invincibleTimer;
+    if (typeof patch.giantTimer === 'number') p.giantTimer = patch.giantTimer;
+    if (typeof patch.yamakasaTimer === 'number') p.yamakasaTimer = patch.yamakasaTimer;
+    if (typeof patch.porkTimer === 'number') p.porkTimer = patch.porkTimer;
+    if (typeof patch.inkTimer === 'number') this.playerInkTimer = Math.max(this.playerInkTimer, patch.inkTimer);
+    if (typeof patch.speedScale === 'number') {
+      p.speed *= patch.speedScale;
+      p.vx *= patch.speedScale;
+      p.vz *= patch.speedScale;
+    }
+    if (typeof patch.speedMin === 'number') p.speed = Math.max(p.speed, patch.speedMin);
+    if (Number.isFinite(patch.vx)) p.vx = patch.vx;
+    if (Number.isFinite(patch.vz)) p.vz = patch.vz;
+
+    if (patch.rocketStart) {
+      this._sfx('boost');
+      this.emitEvent('race_start', { rocketStart: true });
+    } else if (patch.source === 'salt' || patch.source === 'pork') {
+      this._sfx(patch.source === 'pork' ? 'porkDash' : 'boost');
+    } else if (patch.source === 'bream') {
+      this._sfx('star');
+    } else if (patch.source === 'milk' && !patch.spinTimer) {
+      this._sfx('giant');
+    } else if (patch.source === 'yamakasa' && !patch.spinTimer) {
+      this._sfx('yamakasa');
+    } else if (patch.source === 'vege') {
+      this._sfx('vegeCrunch');
+    } else if (patch.source === 'squid') {
+      this._sfx('squidInk');
+    } else if (patch.spinTimer > 0) {
+      this._sfx('hit');
+    }
   }
 }

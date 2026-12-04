@@ -725,7 +725,7 @@ export class CommentaryManager {
   _emitCommentaryEntry(entry, now = this.nowFn()) {
     this.emittedCountThisRace += 1;
     const speakMs = this.speakDurationMs !== null ? this.speakDurationMs : estimateDisplayMs(entry.text);
-    const displayMs = this.displayDurationMs !== null ? this.displayDurationMs : Math.max(3800, speakMs + 600);
+    const displayMs = this.displayDurationMs !== null ? this.displayDurationMs : Math.max(4000, speakMs + 800);
     this.speakingUntilMs = now + Math.max(0, speakMs);
     this.speakingHardLimitMs = now + Math.max(4500, Math.round(speakMs * 1.6));
     entry.expiresAt = now + displayMs;

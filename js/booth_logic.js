@@ -48,5 +48,5 @@ export function fallbackEmotionForEvent(type, detail = null) {
 
 export function estimateDisplayMs(text) {
   const len = String(text || '').length;
-  return Math.max(3500, Math.min(8500, 1800 + len * 95));
+  return Math.max(3800, Math.min(11500, 2000 + len * 115));
 }
