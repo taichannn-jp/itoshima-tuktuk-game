@@ -84,25 +84,40 @@
   #rank-total{font-size:15px;color:rgba(255,255,255,.78);margin-left:6px;font-weight:bold}
   body.play-race #rank-badge{display:flex}
   body.play-race #stamps,body.play-race #navwrap{display:none}
-  body.play-freedrive #commentary-feed-wrap,body.play-freedrive #center-msg,body.play-freedrive #wrong-way,body.play-freedrive #offcourse-overlay,body.play-freedrive #btn-comm,body.play-freedrive #btn-course-exit{display:none}
+  body.play-freedrive #commentary-feed-wrap,body.play-freedrive #item-slot-wrap,body.play-freedrive #ink-overlay,body.play-freedrive #center-msg,body.play-freedrive #wrong-way,body.play-freedrive #offcourse-overlay,body.play-freedrive #btn-comm,body.play-freedrive #btn-course-exit{display:none}
+
+  /* アイテムスロット */
+  #item-slot-wrap{right:234px;top:14px;display:flex;flex-direction:column;align-items:center;z-index:12;pointer-events:auto}
+  #item-slot{appearance:none;width:78px;height:78px;border-radius:16px;background:rgba(16,18,34,.82);border:2.5px solid rgba(255,210,63,.7);box-shadow:0 4px 16px rgba(0,0,0,.48);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;backdrop-filter:blur(5px);cursor:pointer;padding:0;color:#fff;touch-action:none}
+  #item-slot.has-item{border-color:#ffd23f;box-shadow:0 0 18px rgba(255,210,63,.55),0 4px 16px rgba(0,0,0,.5)}
+  #item-slot:active{transform:scale(.95)}
+  #item-icon{width:84%;height:84%;object-fit:contain;pointer-events:none}
+  #item-slot.rolling #item-icon{animation:spin-item .14s infinite linear}
+  @keyframes spin-item{0%{transform:scale(.82) rotate(0deg)}100%{transform:scale(1.08) rotate(360deg)}}
+  #item-empty-label{font-size:10px;font-weight:800;letter-spacing:.08em;color:rgba(255,255,255,.45);pointer-events:none}
+  #item-key{margin-top:4px;font-size:10.5px;font-weight:bold;color:#fff;background:rgba(0,0,0,.58);padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.26);white-space:nowrap}
+
+  /* イカ墨視界妨害スクリーンオーバーレイ */
+  #ink-overlay{display:none;position:fixed;inset:0;pointer-events:none;z-index:14;opacity:0;transition:opacity .3s ease}
 
   #center-msg{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);font-size:clamp(46px,11vw,104px);font-weight:900;font-style:italic;text-shadow:0 6px 24px rgba(0,0,0,.9);pointer-events:none;z-index:16;letter-spacing:.05em}
   .cd-3{color:#ff4d4f}.cd-2{color:#ffa940}.cd-1{color:#ffec3d}.cd-go{color:#52c41a}
   #wrong-way{display:none;position:fixed;left:50%;top:24%;transform:translate(-50%,-50%);background:rgba(220,20,40,.9);color:#fff;font-size:clamp(18px,4.5vw,28px);font-weight:900;padding:7px 20px;border-radius:12px;border:2px solid #fff;box-shadow:0 0 20px #f00;z-index:16}
   #offcourse-overlay{position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity .15s ease-out;box-shadow:inset 0 0 80px rgba(180,70,10,.5),inset 0 0 32px rgba(220,100,20,.3)}
 
-  /* パターン実況フィード */
-  #commentary-feed-wrap{left:14px;bottom:94px;width:min(360px,40vw);display:flex;flex-direction:column;gap:4px;pointer-events:none;z-index:11}
-  #commentary-feed-wrap.comm-hidden{display:none}
-  #commentary-header{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;background:rgba(12,14,28,.78);border:1px solid rgba(255,210,63,.5);border-radius:999px;padding:3px 10px;font-size:11px;font-weight:bold;color:#ffd23f;backdrop-filter:blur(4px)}
-  #commentary-status-text{color:#d9e2ec;font-weight:600;padding-left:6px;border-left:1px solid rgba(255,255,255,.22)}
-  #commentary-lines{display:flex;flex-direction:column;gap:4px}
-  .comm-line{background:linear-gradient(90deg,rgba(10,14,28,.86) 0%,rgba(18,22,40,.72) 100%);border-left:3px solid #ffd23f;border-radius:0 10px 10px 0;padding:5px 10px;font-size:13px;font-weight:700;line-height:1.4;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9);word-break:break-word}
+  /* パターン実況フィード（最大2件・自動消去・小型表示） */
+  #commentary-feed-wrap{left:14px;bottom:106px;width:min(320px,36vw);display:flex;flex-direction:column;gap:3px;pointer-events:none;z-index:11}
+  #commentary-feed-wrap.comm-hidden,#commentary-feed-wrap.comm-empty{display:none}
+  #commentary-header{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;background:rgba(12,14,28,.78);border:1px solid rgba(255,210,63,.5);border-radius:999px;padding:2px 8px;font-size:10px;font-weight:bold;color:#ffd23f;backdrop-filter:blur(4px)}
+  #commentary-status-text{color:#d9e2ec;font-weight:600;padding-left:5px;border-left:1px solid rgba(255,255,255,.22)}
+  #commentary-lines{display:flex;flex-direction:column;gap:3px}
+  .comm-line{background:linear-gradient(90deg,rgba(10,14,28,.86) 0%,rgba(18,22,40,.72) 100%);border-left:3px solid #ffd23f;border-radius:0 8px 8px 0;padding:4px 8px;font-size:12px;font-weight:700;line-height:1.35;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9)}
+  .comm-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;word-break:break-word}
   .comm-line.ex-high{border-left-color:#ffa940}
   .comm-line.ex-climax{border-left-color:#ff4d4f;color:#fff7d6}
-  .comm-line.age-1{opacity:.75;font-size:12px}
-  .comm-line.age-2{opacity:.5;font-size:11.5px}
-  .comm-tag{display:inline-block;font-size:10px;padding:1px 5px;border-radius:4px;margin-right:5px;background:#e06014;color:#fff;font-weight:bold}
+  .comm-line.age-1{opacity:.76;font-size:11.5px}
+  .comm-line:nth-child(n+3){display:none}
+  .comm-tag{display:inline-block;font-size:9.5px;padding:1px 4px;border-radius:4px;margin-right:4px;background:#e06014;color:#fff;font-weight:bold}
   .comm-tag.commentator{background:#2b6cb0}
 
   #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:15}
@@ -200,9 +215,14 @@
     #perf{left:calc(10px + env(safe-area-inset-left,0px));top:calc(60px + env(safe-area-inset-top,0px));font-size:10px;padding:2px 6px}
     body.play-freedrive #perf{top:calc(88px + env(safe-area-inset-top,0px))}
     body.play-race #perf{top:calc(54px + env(safe-area-inset-top,0px))}
-    #commentary-feed-wrap{left:calc(10px + env(safe-area-inset-left,0px));top:calc(80px + env(safe-area-inset-top,0px));bottom:auto;width:208px}
-    .comm-line{font-size:11.5px;padding:4px 8px}
-    .comm-line.age-2,.comm-line.age-3{display:none}
+    #commentary-feed-wrap{left:calc(10px + env(safe-area-inset-left,0px));top:calc(74px + env(safe-area-inset-top,0px));bottom:auto;width:min(200px,calc(100vw - 186px));max-width:56vw}
+    #commentary-header{font-size:9px;padding:2px 6px;gap:4px}
+    .comm-line{font-size:10.5px;line-height:1.3;padding:3px 7px}
+    .comm-line.age-1{font-size:10px}
+    .comm-tag{font-size:9px;padding:0 4px;margin-right:4px}
+    #item-slot-wrap{left:calc(10px + env(safe-area-inset-left,0px));bottom:calc(88px + env(safe-area-inset-bottom,0px));right:auto;top:auto}
+    #item-slot{width:60px;height:60px;border-radius:14px}
+    #item-key{font-size:9.5px;padding:1px 5px;margin-top:3px}
     #navwrap{left:calc(10px + env(safe-area-inset-left,0px));top:calc(112px + env(safe-area-inset-top,0px));transform:none;width:calc(100vw - 184px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
     #arrow{border-left-width:13px;border-right-width:13px;border-bottom-width:30px}
     #dist{font-size:20px}
@@ -242,9 +262,13 @@
     .util-btn{padding:4px 7px;font-size:11px;min-height:30px;min-width:30px}
     #perf{left:calc(10px + env(safe-area-inset-left,0px));top:calc(6px + env(safe-area-inset-top,0px));font-size:10px;padding:2px 6px}
     body.play-race #perf{top:calc(46px + env(safe-area-inset-top,0px))}
-    #commentary-feed-wrap{left:calc(10px + env(safe-area-inset-left,0px));top:calc(68px + env(safe-area-inset-top,0px));bottom:auto;width:210px}
-    .comm-line{font-size:11px;padding:3px 8px}
-    .comm-line.age-1,.comm-line.age-2,.comm-line.age-3{display:none}
+    #commentary-feed-wrap{left:calc(10px + env(safe-area-inset-left,0px));top:calc(66px + env(safe-area-inset-top,0px));bottom:auto;width:min(210px,28vw)}
+    #commentary-header{font-size:9px;padding:2px 6px}
+    .comm-line{font-size:10.5px;line-height:1.3;padding:3px 7px}
+    .comm-line.age-1{font-size:10px}
+    #item-slot-wrap{left:calc(14px + env(safe-area-inset-left,0px));bottom:calc(80px + env(safe-area-inset-bottom,0px));right:auto;top:auto}
+    #item-slot{width:54px;height:54px;border-radius:12px}
+    #item-key{font-size:9px;padding:1px 5px;margin-top:2px}
     #navwrap{top:calc(74px + env(safe-area-inset-top,0px))}
     #arrow{border-left-width:11px;border-right-width:11px;border-bottom-width:24px}
     #dist{font-size:17px}
@@ -292,7 +316,27 @@
   <div id="center-msg"></div>
   <div id="wrong-way">⚠️ 逆走中！</div>
   <div id="offcourse-overlay"></div>
-  <div id="commentary-feed-wrap" aria-live="polite">
+  <div id="ink-overlay">
+    <svg viewBox="0 0 800 600" width="100%" height="100%" preserveAspectRatio="none">
+      <path fill="#080808" opacity="0.92" d="M110,80 Q180,30 230,100 Q290,140 240,220 Q160,270 100,190 Q50,140 110,80 Z" />
+      <path fill="#0d0d0d" opacity="0.94" d="M610,90 Q720,50 750,150 Q760,250 680,270 Q590,270 570,180 Q560,110 610,90 Z" />
+      <path fill="#050505" opacity="0.96" d="M370,230 Q470,180 510,270 Q530,380 440,400 Q330,410 310,320 Q300,240 370,230 Z" />
+      <circle cx="140" cy="280" r="18" fill="#0a0a0a" opacity="0.88" />
+      <circle cx="280" cy="85" r="14" fill="#0a0a0a" opacity="0.88" />
+      <circle cx="570" cy="330" r="20" fill="#0a0a0a" opacity="0.88" />
+      <circle cx="690" cy="310" r="15" fill="#0a0a0a" opacity="0.88" />
+      <circle cx="270" cy="390" r="24" fill="#0a0a0a" opacity="0.88" />
+      <circle cx="500" cy="150" r="16" fill="#0a0a0a" opacity="0.88" />
+    </svg>
+  </div>
+  <div id="item-slot-wrap">
+    <button id="item-slot" type="button" aria-label="アイテム使用">
+      <img id="item-icon" src="" style="display:none" alt="item">
+      <span id="item-empty-label">ITEM</span>
+    </button>
+    <div id="item-key"><kbd>Shift</kbd>/<kbd>L</kbd></div>
+  </div>
+  <div id="commentary-feed-wrap" class="comm-empty" aria-live="polite">
     <div id="commentary-header">
       <span>🎙️ 糸島実況</span>
       <span id="commentary-status-text">テキスト実況</span>
@@ -303,7 +347,7 @@
     <div id="tour-drift-badge">DRIFT!</div>
     <div id="tour-steer-track"><div id="tour-steer-thumb"></div></div>
   </div>
-  <div id="help">視点: <span id="camname">追従</span><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>/矢印 運転　<kbd>Space</kbd> ドリフト<br><kbd>C</kbd> カメラ　<kbd>R</kbd> 復帰　<kbd>M</kbd> 音　<kbd>F</kbd> FPS</div>
+  <div id="help">視点: <span id="camname">追従</span><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>/矢印 運転　<kbd>Space</kbd> ドリフト<br><kbd>Shift</kbd>/<kbd>L</kbd> アイテム　<kbd>C</kbd> カメラ　<kbd>R</kbd> 復帰　<kbd>M</kbd> 音</div>
   <div id="util-btns">
     <button id="btn-cam" class="util-btn mobile-only-util" type="button" aria-label="カメラ切替">📷 追従</button>
     <button id="btn-respawn" class="util-btn mobile-only-util" type="button" aria-label="コースへ復帰">↩ 復帰</button>

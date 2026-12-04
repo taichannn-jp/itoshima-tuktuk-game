@@ -425,3 +425,412 @@ export function arrowSignTex() {
   x.fillText('▶▶▶', W / 2, H / 2);
   return T(c);
 }
+
+// ==========================================
+// アイテムボックス・12種アイコン・3Dモデル用テクスチャ（糸島カート正本より移植）
+// ==========================================
+export function itemBoxTex() {
+  const S = 256, c = cv(S, S), x = c.getContext('2d');
+  const g = x.createRadialGradient(S / 2, S / 2, 10, S / 2, S / 2, S / 2);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.3, '#ffd644');
+  g.addColorStop(0.7, '#ff8a24');
+  g.addColorStop(1, '#ff3b30');
+  x.fillStyle = g; x.fillRect(0, 0, S, S);
+  x.strokeStyle = '#ffffff'; x.lineWidth = 14; x.strokeRect(7, 7, S - 14, S - 14);
+  x.strokeStyle = '#ffdd33'; x.lineWidth = 6; x.strokeRect(17, 17, S - 34, S - 34);
+  x.fillStyle = '#ffffff'; x.font = '900 170px "Impact", sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.shadowColor = 'rgba(0,0,0,0.5)'; x.shadowBlur = 16; x.shadowOffsetX = 4; x.shadowOffsetY = 6;
+  x.fillText('?', S / 2, S / 2 - 6);
+  x.shadowColor = 'transparent';
+  return T(c);
+}
+
+export function eggIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#fffbe6'); bg.addColorStop(1, '#ffe58f');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#fa8c16'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 66);
+  x.fillStyle = '#fffdf7';
+  x.beginPath();
+  x.moveTo(0, -42);
+  x.bezierCurveTo(32, -42, 34, 30, 0, 36);
+  x.bezierCurveTo(-34, 30, -32, -42, 0, -42);
+  x.fill();
+  x.strokeStyle = '#e8d8be'; x.lineWidth = 3; x.stroke();
+  const yg = x.createRadialGradient(-2, -6, 2, 0, 0, 20);
+  yg.addColorStop(0, '#ffa940'); yg.addColorStop(0.7, '#fa541c'); yg.addColorStop(1, '#d4380d');
+  x.fillStyle = yg; x.beginPath(); x.arc(0, 2, 17, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#fce7d2'; x.strokeStyle = '#d48872'; x.lineWidth = 2;
+  x.beginPath(); x.roundRect(-8, -26, 16, 20, 6); x.fill(); x.stroke();
+  x.restore();
+  x.fillStyle = '#871400'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('つまんでごらん', 64, 116);
+  return T(c);
+}
+
+export function oysterIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#f0f5ff'); bg.addColorStop(1, '#adc6ff');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#2f54eb'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 60);
+  x.fillStyle = '#595959';
+  x.beginPath(); x.ellipse(0, 0, 42, 28, -0.2, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#262626'; x.lineWidth = 3; x.stroke();
+  x.fillStyle = '#e6f7ff';
+  x.beginPath(); x.ellipse(4, 2, 32, 20, -0.2, 0, Math.PI * 2); x.fill();
+  const mg = x.createRadialGradient(8, 2, 2, 6, 2, 16);
+  mg.addColorStop(0, '#ffffff'); mg.addColorStop(0.7, '#fff1b8'); mg.addColorStop(1, '#876800');
+  x.fillStyle = mg;
+  x.beginPath(); x.ellipse(6, 2, 18, 12, -0.2, 0, Math.PI * 2); x.fill();
+  x.restore();
+  x.fillStyle = '#061178'; x.font = 'bold 15px sans-serif'; x.textAlign = 'center';
+  x.fillText('糸島カキの殻', 64, 116);
+  return T(c);
+}
+
+export function saltIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#e6fffb'); bg.addColorStop(0.6, '#5cdbd3'); bg.addColorStop(1, '#006d75');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#08979c'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 54);
+  const fg = x.createRadialGradient(0, 16, 2, 0, 0, 36);
+  fg.addColorStop(0, '#ffffff'); fg.addColorStop(0.4, '#40a9ff'); fg.addColorStop(1, 'rgba(9,109,217,0)');
+  x.fillStyle = fg; x.beginPath(); x.arc(0, 0, 36, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#ffffff';
+  x.beginPath(); x.moveTo(0, -32); x.lineTo(24, -4); x.lineTo(0, 24); x.lineTo(-24, -4); x.closePath(); x.fill();
+  x.strokeStyle = '#87e8de'; x.lineWidth = 2.5; x.stroke();
+  x.fillStyle = '#08979c'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('塩', 0, 2);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 14px sans-serif'; x.textAlign = 'center';
+  x.fillText('またいちの塩', 64, 114);
+  return T(c);
+}
+
+export function seaBreamIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#fffbe6'); bg.addColorStop(0.4, '#ffd666'); bg.addColorStop(0.8, '#fa8c16'); bg.addColorStop(1, '#eb2f96');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffd666'; x.lineWidth = 5; x.stroke();
+  x.save();
+  x.translate(64, 56);
+  const tg = x.createLinearGradient(-30, -18, 30, 18);
+  tg.addColorStop(0, '#ff7875'); tg.addColorStop(0.5, '#f5222d'); tg.addColorStop(1, '#820014');
+  x.fillStyle = tg;
+  x.beginPath();
+  x.moveTo(-32, 0);
+  x.quadraticCurveTo(-14, -26, 18, -12);
+  x.lineTo(34, -22); x.lineTo(26, 0); x.lineTo(34, 22);
+  x.lineTo(18, 12);
+  x.quadraticCurveTo(-14, 26, -32, 0);
+  x.fill();
+  x.strokeStyle = '#fff1b8'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = '#ffd666';
+  x.beginPath(); x.moveTo(-10, -22); x.lineTo(0, -32); x.lineTo(10, -24); x.lineTo(16, -14); x.fill();
+  x.fillStyle = '#ffffff'; x.beginPath(); x.arc(-20, -4, 5, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#111111'; x.beginPath(); x.arc(-21, -4, 3, 0, Math.PI * 2); x.fill();
+  x.restore();
+  x.fillStyle = '#fff'; x.font = 'bold 14px sans-serif'; x.textAlign = 'center';
+  x.fillText('糸島天然真鯛', 64, 114);
+  return T(c);
+}
+
+export function chickenTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.fillStyle = '#fafafa'; x.fillRect(0, 0, S, S);
+  x.fillStyle = '#eeeeee';
+  for (let i = 0; i < 200; i++) x.fillRect(Math.random() * S, Math.random() * S, 3, 2);
+  x.fillStyle = '#d9363e'; x.fillRect(0, 0, 48, 48);
+  x.fillStyle = '#fadb14'; x.fillRect(48, 0, 32, 32);
+  x.fillStyle = '#111111'; x.beginPath(); x.arc(96, 20, 6, 0, Math.PI * 2); x.fill();
+  return T(c);
+}
+
+export function oysterShell3DTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.fillStyle = '#8c8c8c'; x.fillRect(0, 0, S, S);
+  for (let j = 0; j < S; j += 6) {
+    x.fillStyle = j % 12 ? '#595959' : '#bfbfbf';
+    x.fillRect(0, j, S, 4);
+  }
+  for (let k = 0; k < 600; k++) {
+    x.fillStyle = `rgba(38,48,32,${Math.random() * 0.4})`;
+    x.fillRect(Math.random() * S, Math.random() * S, 4, 3);
+  }
+  return T(c);
+}
+
+export function milkIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#ffffff'); bg.addColorStop(0.5, '#b7eb8f'); bg.addColorStop(1, '#389e0d');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#52c41a'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 50);
+  x.strokeStyle = 'rgba(255,255,255,0.7)'; x.lineWidth = 2;
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+    x.beginPath(); x.moveTo(0, 0); x.lineTo(Math.cos(a) * 34, Math.sin(a) * 34); x.stroke();
+  }
+  x.fillStyle = '#ffffff';
+  x.beginPath(); x.roundRect(-16, -26, 32, 10, 3); x.roundRect(-20, -16, 40, 48, 8); x.fill();
+  x.strokeStyle = '#237804'; x.lineWidth = 2.5;
+  x.beginPath(); x.roundRect(-16, -26, 32, 10, 3); x.roundRect(-20, -16, 40, 48, 8); x.stroke();
+  x.fillStyle = '#ff4d4f'; x.fillRect(-18, -4, 36, 16);
+  x.fillStyle = '#ffffff'; x.font = 'bold 10px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('糸島牛乳', 0, 4);
+  x.fillStyle = '#ffd666'; x.font = '900 13px sans-serif';
+  x.strokeStyle = '#111'; x.lineWidth = 3;
+  x.strokeText('MEGA', 0, 24); x.fillText('MEGA', 0, 24);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('糸島物語の牛乳', 64, 114);
+  return T(c);
+}
+
+export function yamakasaIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#fff1b8'); bg.addColorStop(0.4, '#ff7875'); bg.addColorStop(0.8, '#d4380d'); bg.addColorStop(1, '#5c0011');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffd666'; x.lineWidth = 4.5; x.stroke();
+  x.save();
+  x.translate(64, 52);
+  x.strokeStyle = 'rgba(255,235,160,0.6)'; x.lineWidth = 2.5;
+  for (let i = -2; i <= 2; i++) { x.beginPath(); x.moveTo(-38, i * 12); x.lineTo(38, i * 12); x.stroke(); }
+  x.fillStyle = '#111111';
+  x.beginPath();
+  x.moveTo(-28, -8); x.quadraticCurveTo(0, -26, 28, -8);
+  x.lineTo(24, -4); x.quadraticCurveTo(0, -18, -24, -4); x.closePath();
+  x.fill(); x.strokeStyle = '#ffd666'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = '#ffd666'; x.beginPath(); x.arc(0, -22, 5, 0, Math.PI * 2); x.fill();
+  const mkLantern = (lx, ly, txt) => {
+    x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect(lx - 7, ly - 9, 14, 18, 4); x.fill();
+    x.strokeStyle = '#cf1322'; x.lineWidth = 2; x.stroke();
+    x.fillStyle = '#cf1322'; x.font = 'bold 9px serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(txt, lx, ly);
+  };
+  mkLantern(-14, 6, '前'); mkLantern(14, 6, '原');
+  x.fillStyle = '#faad14'; x.fillRect(-22, 16, 44, 7);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('前原の山笠', 64, 114);
+  return T(c);
+}
+
+export function amaouIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#fff0f6'); bg.addColorStop(0.5, '#ffadd2'); bg.addColorStop(1, '#eb2f96');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#c41d7f'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 58);
+  const berryGrad = x.createRadialGradient(-6, -6, 4, 0, 8, 38);
+  berryGrad.addColorStop(0, '#ff7875'); berryGrad.addColorStop(0.3, '#ff4d4f');
+  berryGrad.addColorStop(0.8, '#d9363e'); berryGrad.addColorStop(1, '#820014');
+  x.fillStyle = berryGrad;
+  x.beginPath();
+  x.moveTo(0, 34);
+  x.bezierCurveTo(28, 22, 34, -14, 18, -26);
+  x.bezierCurveTo(8, -32, -8, -32, -18, -26);
+  x.bezierCurveTo(-34, -14, -28, 22, 0, 34);
+  x.fill(); x.strokeStyle = '#5c0011'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = '#fffb8f';
+  const seeds = [[-12, -14], [0, -16], [12, -14], [-18, -4], [-6, -4], [6, -4], [18, -4], [-12, 8], [0, 8], [12, 8], [-6, 18], [6, 18], [0, 26]];
+  for (const [sx, sy] of seeds) { x.beginPath(); x.ellipse(sx, sy, 1.4, 2.2, 0.15, 0, Math.PI * 2); x.fill(); }
+  x.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  x.beginPath(); x.ellipse(-12, -12, 8, 16, -0.4, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#52c41a'; x.strokeStyle = '#237804'; x.lineWidth = 1.5;
+  for (const angle of [-0.9, -0.4, 0, 0.4, 0.9]) {
+    x.save(); x.translate(0, -28); x.rotate(angle);
+    x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(5, -14, 0, -18); x.quadraticCurveTo(-5, -14, 0, 0);
+    x.fill(); x.stroke(); x.restore();
+  }
+  x.fillStyle = '#237804'; x.fillRect(-2, -36, 4, 10);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('糸島あまおう', 64, 114);
+  return T(c);
+}
+
+export function squidIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#002766'); bg.addColorStop(0.6, '#001529'); bg.addColorStop(1, '#000000');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#1890ff'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 54);
+  x.fillStyle = '#141414'; x.beginPath(); x.arc(0, 10, 30, 0, Math.PI * 2); x.fill();
+  for (const [bx, by, br] of [[-28, -12, 6], [24, -18, 5], [-24, 26, 7], [26, 22, 6], [0, 34, 5]]) {
+    x.beginPath(); x.arc(bx, by, br, 0, Math.PI * 2); x.fill();
+  }
+  const sqGrad = x.createLinearGradient(0, -32, 0, 10);
+  sqGrad.addColorStop(0, '#ffffff'); sqGrad.addColorStop(0.7, '#e6f7ff'); sqGrad.addColorStop(1, '#ffadd2');
+  x.fillStyle = sqGrad;
+  x.beginPath();
+  x.moveTo(0, -34); x.lineTo(16, -10); x.lineTo(26, -4); x.lineTo(14, 4);
+  x.lineTo(10, 16); x.lineTo(-10, 16); x.lineTo(-14, 4); x.lineTo(-26, -4); x.lineTo(-16, -10);
+  x.closePath(); x.fill(); x.strokeStyle = '#91d5ff'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = '#ffd666'; x.beginPath(); x.arc(-5, 12, 3, 0, Math.PI * 2); x.arc(5, 12, 3, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#111111'; x.beginPath(); x.arc(-5, 12, 1.8, 0, Math.PI * 2); x.arc(5, 12, 1.8, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffffff'; x.lineWidth = 2.5; x.lineCap = 'round';
+  for (const tx of [-7, -3, 3, 7]) { x.beginPath(); x.moveTo(tx, 16); x.quadraticCurveTo(tx * 1.6, 26, tx * 1.2, 36); x.stroke(); }
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('玄界灘のイカ', 64, 114);
+  return T(c);
+}
+
+export function porkIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#fff7e6'); bg.addColorStop(0.5, '#ffa940'); bg.addColorStop(1, '#d4380d');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#fa541c'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 52);
+  x.strokeStyle = 'rgba(255,255,255,0.7)'; x.lineWidth = 2.5;
+  for (const sy of [-18, -6, 6, 18]) {
+    x.beginPath(); x.moveTo(-36, sy); x.lineTo(-24, sy); x.stroke();
+    x.beginPath(); x.moveTo(24, sy); x.lineTo(36, sy); x.stroke();
+  }
+  x.fillStyle = '#ffadd2'; x.beginPath(); x.arc(0, 0, 25, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#c41d7f'; x.lineWidth = 2.5; x.stroke();
+  x.fillStyle = '#ff85c0';
+  x.beginPath(); x.moveTo(-16, -18); x.lineTo(-24, -32); x.lineTo(-8, -24); x.closePath(); x.fill(); x.stroke();
+  x.beginPath(); x.moveTo(16, -18); x.lineTo(24, -32); x.lineTo(8, -24); x.closePath(); x.fill(); x.stroke();
+  x.fillStyle = '#ff85c0'; x.beginPath(); x.ellipse(0, 4, 13, 9, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#c41d7f'; x.lineWidth = 2; x.stroke();
+  x.fillStyle = '#5c0011'; x.beginPath(); x.arc(-5, 4, 3, 0, Math.PI * 2); x.arc(5, 4, 3, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#111111'; x.beginPath(); x.arc(-10, -7, 3, 0, Math.PI * 2); x.arc(10, -7, 3, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#ffffff'; x.beginPath(); x.arc(-11, -8, 1.2, 0, Math.PI * 2); x.arc(9, -8, 1.2, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#faad14'; x.font = '900 12px sans-serif'; x.textAlign = 'center';
+  x.strokeStyle = '#111'; x.lineWidth = 2.5;
+  x.strokeText('DASH!', 0, 28); x.fillText('DASH!', 0, 28);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('糸島豚 (突進)', 64, 114);
+  return T(c);
+}
+
+export function charcoalIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#261400'); bg.addColorStop(0.6, '#140800'); bg.addColorStop(1, '#050200');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#fa8c16'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 54);
+  x.fillStyle = '#1f1f1f';
+  x.beginPath(); x.roundRect(-24, -8, 30, 22, 4); x.fill();
+  x.beginPath(); x.roundRect(-4, -18, 28, 24, 4); x.fill();
+  x.beginPath(); x.roundRect(-14, 6, 32, 16, 4); x.fill();
+  x.strokeStyle = '#ff4d4f'; x.lineWidth = 3.5;
+  x.beginPath(); x.moveTo(-18, 4); x.lineTo(-2, 2); x.lineTo(14, 10); x.stroke();
+  x.beginPath(); x.moveTo(-2, -10); x.lineTo(10, 2); x.stroke();
+  x.strokeStyle = '#ffd666'; x.lineWidth = 1.8;
+  x.beginPath(); x.moveTo(-18, 4); x.lineTo(-2, 2); x.lineTo(14, 10); x.stroke();
+  for (const [sx, sy, sr, scol] of [[-18, -26, 2.5, '#ffd666'], [-6, -32, 3, '#ffa940'], [8, -28, 2, '#ff4d4f'], [18, -20, 2.5, '#ffd666'], [-26, -14, 1.8, '#ffa940'], [22, -4, 2, '#ffd666']]) {
+    x.fillStyle = scol; x.beginPath(); x.arc(sx, sy, sr, 0, Math.PI * 2); x.fill();
+  }
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  x.fillText('カキ小屋炭火', 64, 114);
+  return T(c);
+}
+
+export function meotoIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#e6f7ff'); bg.addColorStop(0.5, '#91d5ff'); bg.addColorStop(1, '#096dd9');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffd666'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 56);
+  x.fillStyle = '#003a8c'; x.beginPath(); x.arc(0, 16, 32, 0, Math.PI); x.fill();
+  const rGrad1 = x.createLinearGradient(-26, -26, -4, 16);
+  rGrad1.addColorStop(0, '#8c8c8c'); rGrad1.addColorStop(1, '#434343');
+  x.fillStyle = rGrad1;
+  x.beginPath(); x.moveTo(-28, 16); x.lineTo(-24, -14); x.lineTo(-14, -26); x.lineTo(-4, -12); x.lineTo(-2, 16); x.closePath();
+  x.fill(); x.strokeStyle = '#262626'; x.lineWidth = 2; x.stroke();
+  const rGrad2 = x.createLinearGradient(4, -16, 24, 16);
+  rGrad2.addColorStop(0, '#8c8c8c'); rGrad2.addColorStop(1, '#434343');
+  x.fillStyle = rGrad2;
+  x.beginPath(); x.moveTo(4, 16); x.lineTo(8, -8); x.lineTo(16, -16); x.lineTo(24, -4); x.lineTo(26, 16); x.closePath();
+  x.fill(); x.strokeStyle = '#262626'; x.lineWidth = 2; x.stroke();
+  x.strokeStyle = '#fff1b8'; x.lineWidth = 3.5;
+  x.beginPath(); x.moveTo(-14, -10); x.quadraticCurveTo(2, -2, 16, -6); x.stroke();
+  x.strokeStyle = '#d48806'; x.lineWidth = 1.5; x.stroke();
+  x.fillStyle = '#ffffff';
+  x.fillRect(-16, -28, 2, 8); x.fillRect(-12, -28, 2, 8); x.fillRect(-18, -28, 8, 2);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center';
+  x.fillText('夫婦岩(ミニ)', 64, 114);
+  return T(c);
+}
+
+export function vegeIconTex() {
+  const S = 128, c = cv(S, S), x = c.getContext('2d');
+  x.clearRect(0, 0, S, S);
+  const bg = x.createRadialGradient(64, 64, 10, 64, 64, 60);
+  bg.addColorStop(0, '#f6ffed'); bg.addColorStop(0.5, '#b7eb8f'); bg.addColorStop(1, '#389e0d');
+  x.fillStyle = bg; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#52c41a'; x.lineWidth = 4; x.stroke();
+  x.save();
+  x.translate(64, 52);
+  x.fillStyle = '#d48806';
+  x.beginPath(); x.moveTo(-24, 2); x.lineTo(-20, 22); x.lineTo(20, 22); x.lineTo(24, 2); x.closePath();
+  x.fill(); x.strokeStyle = '#874d00'; x.lineWidth = 2; x.stroke();
+  x.strokeStyle = 'rgba(135, 77, 0, 0.4)'; x.lineWidth = 1.5;
+  for (let k = -14; k <= 14; k += 7) { x.beginPath(); x.moveTo(k, 2); x.lineTo(k * 0.8, 22); x.stroke(); }
+  x.fillStyle = '#ff4d4f'; x.beginPath(); x.arc(-10, -2, 11, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#52c41a'; x.beginPath(); x.arc(-10, -12, 3, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#73d13d'; x.beginPath(); x.arc(8, -4, 13, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#95de64'; x.lineWidth = 1.5; x.beginPath(); x.arc(8, -4, 9, 0, Math.PI); x.stroke();
+  x.fillStyle = '#ffd666'; x.beginPath(); x.ellipse(0, -14, 5, 12, 0.3, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#d48806'; x.lineWidth = 1; x.stroke();
+  x.fillStyle = '#ffffff'; x.font = '900 12px sans-serif'; x.textAlign = 'center';
+  x.strokeStyle = '#111'; x.lineWidth = 2.5;
+  x.strokeText('HEAL!', 0, 29); x.fillText('HEAL!', 0, 29);
+  x.restore();
+  x.fillStyle = '#ffffff'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center';
+  x.fillText('伊都菜彩 野菜', 64, 114);
+  return T(c);
+}
+
+export function yamakasaMeshTex() {
+  const W = 256, H = 256, c = cv(W, H), x = c.getContext('2d');
+  x.fillStyle = '#8c0000'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#ffd700'; x.lineWidth = 6;
+  x.strokeRect(10, 10, W - 20, H - 20);
+  x.strokeRect(24, 24, W - 48, H - 48);
+  x.fillStyle = '#ffd700'; x.beginPath(); x.arc(W / 2, H / 2, 40, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#8c0000'; x.font = 'bold 36px serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('前原', W / 2, H / 2);
+  return T(c);
+}

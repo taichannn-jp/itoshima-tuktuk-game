@@ -181,7 +181,7 @@ export function buildWorld(scene, renderer) {
     if (f < 1) G.H[j * W1 + i] = G.H[j * W1 + i] * f + (-4) * (1 - f);
   }
   const R = rng(1234);
-  const world = { spots: [], anim: [], SUN_DIR };
+  const world = { spots: [], anim: [], SUN_DIR, itemBoxes: [] };
 
   // ---------- 空 ----------
   const skyMat = new THREE.ShaderMaterial({
@@ -728,6 +728,14 @@ export function buildWorld(scene, renderer) {
     gateGroup.visible = false;
     scene.add(gateGroup);
 
+    world.itemBoxMat = new THREE.MeshPhongMaterial({
+      map: X.itemBoxTex(), transparent: true, opacity: 0.88,
+      specular: 0xffffff, shininess: 120, side: THREE.DoubleSide,
+    });
+    world.itemCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff388 });
+    world.cubeGeo = new THREE.BoxGeometry(1.6, 1.6, 1.6);
+    world.coreGeo = new THREE.SphereGeometry(0.55, 12, 10);
+
     world.startGate = { gateGroup, checkerLine, lights };
     world.setStampMarkersVisible = (vis) => {
       for (const sp of world.spots) {
@@ -752,13 +760,34 @@ export function buildWorld(scene, renderer) {
         gateGroup.rotation.y = th;
         gateGroup.visible = true;
         world.setStampMarkersVisible(false);
+        setupCourseItemBoxes(world, scene, c);
       } else {
         checkerLine.visible = false;
         gateGroup.visible = false;
         world.setStampMarkersVisible(true);
+        for (const b of world.itemBoxes) {
+          if (b.group) scene.remove(b.group);
+        }
+        world.itemBoxes.length = 0;
       }
     };
   }
+
+  // アイテムボックス回転・浮遊・リスポーン演出
+  world.anim.push((dt, t) => {
+    for (const b of world.itemBoxes) {
+      if (b.active) {
+        b.group.visible = true;
+        b.cube.rotation.y += dt * 2.4;
+        b.cube.rotation.x = Math.sin(t * 3 + b.x) * 0.2;
+        b.group.position.y = b.baseY + Math.sin(t * 4 + b.x) * 0.25;
+      } else {
+        b.group.visible = false;
+        b.respawnTimer -= dt;
+        if (b.respawnTimer <= 0) b.active = true;
+      }
+    }
+  });
 
   // 夕日の反射きらめき・マーカー演出
   world.anim.push((dt, t) => {
@@ -778,4 +807,331 @@ export function buildWorld(scene, renderer) {
     sun.target.updateMatrixWorld();
   };
   return world;
+}
+
+// ==========================================
+// アイテムボックス ＆ 3Dアイテム／トラップメッシュ（糸島カート正本より移植）
+// ==========================================
+export function createChickenMesh() {
+  const grp = new THREE.Group();
+  const chickMat = lam({ map: X.chickenTex() });
+  const redMat = lam({ color: 0xd9363e });
+  const yellowMat = lam({ color: 0xfadb14 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 10), chickMat);
+  body.scale.set(0.85, 1.0, 1.15); body.position.y = 0.38; body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), chickMat);
+  head.position.set(0, 0.68, 0.22); head.castShadow = true;
+  const comb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.26), redMat);
+  comb.position.set(0, 0.92, 0.2);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.16, 4), yellowMat);
+  beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.66, 0.44);
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat); eyeL.position.set(-0.14, 0.72, 0.3);
+  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat); eyeR.position.set(0.14, 0.72, 0.3);
+  const wingG = new THREE.BoxGeometry(0.08, 0.24, 0.38);
+  const wingL = new THREE.Mesh(wingG, chickMat); wingL.position.set(-0.32, 0.42, 0);
+  const wingR = new THREE.Mesh(wingG, chickMat); wingR.position.set(0.32, 0.42, 0);
+  const legG = new THREE.CylinderGeometry(0.025, 0.025, 0.2, 5);
+  const legL = new THREE.Mesh(legG, yellowMat); legL.position.set(-0.14, 0.1, 0);
+  const legR = new THREE.Mesh(legG, yellowMat); legR.position.set(0.14, 0.1, 0);
+
+  grp.add(body, head, comb, beak, eyeL, eyeR, wingL, wingR, legL, legR);
+  grp.wingL = wingL; grp.wingR = wingR; grp.head = head;
+  return grp;
+}
+
+export function createOysterShellMesh() {
+  const grp = new THREE.Group();
+  const mat = lam({ map: X.oysterShell3DTex() });
+  const geo = new THREE.IcosahedronGeometry(0.48, 2);
+  geo.scale(1.3, 0.38, 1.7);
+  const shell = new THREE.Mesh(geo, mat);
+  shell.castShadow = true;
+  grp.add(shell);
+  return grp;
+}
+
+export function createEggMesh() {
+  const grp = new THREE.Group();
+  const eggMat = lam({ color: 0xfffcf5 });
+  const geo = new THREE.SphereGeometry(0.38, 14, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y > 0) {
+      pos.setX(i, pos.getX(i) * (1 - y * 0.28));
+      pos.setZ(i, pos.getZ(i) * (1 - y * 0.28));
+      pos.setY(i, y * 1.35);
+    }
+  }
+  geo.computeVertexNormals();
+  const egg = new THREE.Mesh(geo, eggMat);
+  egg.castShadow = true;
+  grp.add(egg);
+  return grp;
+}
+
+export function createMilkMesh() {
+  const grp = new THREE.Group();
+  const bottleMat = lam({ color: 0xffffff });
+  const capMat = lam({ color: 0x52c41a });
+  const labelMat = lam({ color: 0xff4d4f });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.38, 0.9, 14), bottleMat);
+  body.position.y = 0.45; body.castShadow = true;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.35, 0.3, 12), bottleMat);
+  neck.position.y = 1.05;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 12), capMat);
+  cap.position.y = 1.25;
+  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.37, 0.35, 14, 1, true), labelMat);
+  label.position.y = 0.48;
+  grp.add(body, neck, cap, label);
+  return grp;
+}
+
+export function createYamakasaMesh() {
+  const grp = new THREE.Group();
+  const woodMat = lam({ color: 0x3d2314 });
+  const goldMat = lam({ color: 0xffd700 });
+  const bannerMat = lam({ map: X.yamakasaMeshTex() });
+  const lanternMat = new THREE.MeshBasicMaterial({ color: 0xfffbe6 });
+
+  const barG = new THREE.BoxGeometry(0.18, 0.18, 3.8);
+  for (const x of [-0.9, -0.3, 0.3, 0.9]) {
+    const bar = new THREE.Mesh(barG, woodMat); bar.position.set(x, 0.15, 0); bar.castShadow = true; grp.add(bar);
+  }
+  const crossG = new THREE.BoxGeometry(2.4, 0.18, 0.18);
+  for (const z of [-1.2, 0, 1.2]) {
+    const c = new THREE.Mesh(crossG, woodMat); c.position.set(0, 0.15, z); grp.add(c);
+  }
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 1.8), [bannerMat, bannerMat, goldMat, woodMat, bannerMat, bannerMat]);
+  body.position.y = 1.0; body.castShadow = true; grp.add(body);
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.9, 4), goldMat);
+  roof.position.y = 2.1; roof.rotation.y = Math.PI / 4; roof.castShadow = true; grp.add(roof);
+
+  const jewel = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), goldMat);
+  jewel.position.y = 2.7; grp.add(jewel);
+
+  const lanGeo = new THREE.SphereGeometry(0.18, 8, 8);
+  for (const x of [-0.95, 0.95]) for (const z of [-0.95, 0.95]) {
+    const lan = new THREE.Mesh(lanGeo, lanternMat);
+    lan.position.set(x, 1.7, z); grp.add(lan);
+  }
+
+  return grp;
+}
+
+export function setupCourseItemBoxes(world, scene, course) {
+  if (!world) return;
+  if (!world.itemBoxes) world.itemBoxes = [];
+
+  for (const b of world.itemBoxes) {
+    if (b.group && scene) scene.remove(b.group);
+  }
+  world.itemBoxes.length = 0;
+
+  const samples = course.samples;
+  const zones = course.itemZones || [];
+  const cubeGeo = world.cubeGeo || new THREE.BoxGeometry(1.6, 1.6, 1.6);
+  const coreGeo = world.coreGeo || new THREE.SphereGeometry(0.55, 12, 10);
+  const boxMat = world.itemBoxMat || new THREE.MeshPhongMaterial({
+    map: X.itemBoxTex(), transparent: true, opacity: 0.88,
+    specular: 0xffffff, shininess: 120, side: THREE.DoubleSide,
+  });
+  const coreMat = world.itemCoreMat || new THREE.MeshBasicMaterial({ color: 0xfff388 });
+
+  zones.forEach((zone, zi) => {
+    let bestS = samples[0], bd = 1e9;
+    for (const s of samples) {
+      const d = Math.abs(s.s - zone.s);
+      if (d < bd) { bd = d; bestS = s; }
+    }
+    const hw = (bestS.w || 14) * 0.32;
+    for (let k = 0; k < zone.count; k++) {
+      const t = (k - (zone.count - 1) / 2);
+      const bx = bestS.x + bestS.nx * t * hw;
+      const bz = bestS.z + bestS.nz * t * hw;
+      const by = G.groundH(bx, bz) + 1.6;
+
+      const grp = new THREE.Group();
+      grp.position.set(bx, by, bz);
+      const cube = new THREE.Mesh(cubeGeo, boxMat);
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      grp.add(cube, core);
+      if (scene) scene.add(grp);
+
+      world.itemBoxes.push({
+        id: `box_${course.id}_${zi}_${k}`,
+        group: grp,
+        cube,
+        x: bx, y: by, z: bz,
+        baseY: by,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
+  });
+}
+
+export function createAmaouMesh() {
+  const grp = new THREE.Group();
+  const berryMat = lam({ color: 0xe61f38 });
+  const calyxMat = lam({ color: 0x52c41a });
+
+  const berryGeo = new THREE.ConeGeometry(0.42, 0.75, 12);
+  berryGeo.rotateX(Math.PI);
+  berryGeo.translate(0, 0.38, 0);
+  const berry = new THREE.Mesh(berryGeo, berryMat);
+  berry.castShadow = true;
+  grp.add(berry);
+
+  const topGeo = new THREE.SphereGeometry(0.42, 10, 8);
+  topGeo.scale(1.0, 0.45, 1.0);
+  topGeo.translate(0, 0.65, 0);
+  const top = new THREE.Mesh(topGeo, berryMat);
+  top.castShadow = true;
+  grp.add(top);
+
+  const leafGeo = new THREE.ConeGeometry(0.18, 0.42, 5);
+  leafGeo.rotateX(Math.PI / 2);
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 2.5) {
+    const leaf = new THREE.Mesh(leafGeo, calyxMat);
+    leaf.position.set(Math.cos(a) * 0.22, 0.72, Math.sin(a) * 0.22);
+    leaf.rotation.y = a;
+    leaf.rotation.x = -0.3;
+    grp.add(leaf);
+  }
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.22, 5), calyxMat);
+  stem.position.set(0, 0.82, 0);
+  grp.add(stem);
+
+  grp.scale.set(1.15, 1.15, 1.15);
+  return grp;
+}
+
+export function createCharcoalMesh() {
+  const grp = new THREE.Group();
+  const coalMat = lam({ color: 0x1f1f1f });
+  const emberMat = new THREE.MeshBasicMaterial({ color: 0xff4d4f });
+  const fireMat = new THREE.MeshBasicMaterial({ color: 0xffa940, transparent: true, opacity: 0.85 });
+
+  const cGeo = new THREE.BoxGeometry(0.38, 0.22, 0.65);
+  const c1 = new THREE.Mesh(cGeo, coalMat); c1.position.set(-0.25, 0.12, 0); c1.rotation.y = 0.3; grp.add(c1);
+  const c2 = new THREE.Mesh(cGeo, coalMat); c2.position.set(0.25, 0.12, 0.1); c2.rotation.y = -0.4; grp.add(c2);
+  const c3 = new THREE.Mesh(cGeo, coalMat); c3.position.set(0, 0.25, -0.1); c3.rotation.y = 1.1; grp.add(c3);
+
+  const ember = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), emberMat);
+  ember.position.set(0, 0.18, 0);
+  grp.add(ember);
+
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.8, 6), fireMat);
+  flame.position.set(0, 0.55, 0);
+  grp.add(flame);
+  grp.flame = flame;
+
+  return grp;
+}
+
+export function createMiniMeotoMesh() {
+  const grp = new THREE.Group();
+  const rockMat = lam({ color: 0x6e6e73 });
+  const ropeMat = lam({ color: 0xd4b106 });
+  const toriiMat = lam({ color: 0xffffff });
+
+  const geoOtoko = new THREE.ConeGeometry(0.95, 2.3, 6);
+  geoOtoko.translate(0, 1.15, 0);
+  const mOtoko = new THREE.Mesh(geoOtoko, rockMat);
+  mOtoko.position.set(-1.1, 0, 0);
+  mOtoko.castShadow = true;
+  grp.add(mOtoko);
+
+  const geoOnna = new THREE.ConeGeometry(0.75, 1.6, 6);
+  geoOnna.translate(0, 0.8, 0);
+  const mOnna = new THREE.Mesh(geoOnna, rockMat);
+  mOnna.position.set(1.0, 0, 0);
+  mOnna.castShadow = true;
+  grp.add(mOnna);
+
+  const ropeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-1.1, 1.4, 0),
+    new THREE.Vector3(-0.5, 1.25, 0.15),
+    new THREE.Vector3(0.0, 1.15, 0.2),
+    new THREE.Vector3(0.5, 1.18, 0.15),
+    new THREE.Vector3(1.0, 1.2, 0),
+  ]);
+  const ropeGeo = new THREE.TubeGeometry(ropeCurve, 12, 0.12, 6, false);
+  const rope = new THREE.Mesh(ropeGeo, ropeMat);
+  grp.add(rope);
+
+  const torii = new THREE.Group();
+  torii.position.set(-1.1, 2.3, 0);
+  const pG = new THREE.BoxGeometry(0.06, 0.45, 0.06);
+  const pL = new THREE.Mesh(pG, toriiMat); pL.position.set(-0.16, 0.22, 0);
+  const pR = new THREE.Mesh(pG, toriiMat); pR.position.set(0.16, 0.22, 0);
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.07), toriiMat); topBar.position.set(0, 0.42, 0);
+  torii.add(pL, pR, topBar);
+  grp.add(torii);
+
+  return grp;
+}
+
+export function createSquidMesh() {
+  const grp = new THREE.Group();
+  const squidMat = lam({ color: 0xf5f5f5, transparent: true, opacity: 0.92 });
+  const inkMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+
+  const mantle = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.9, 8), squidMat);
+  mantle.rotation.x = Math.PI / 2;
+  mantle.position.set(0, 0.4, 0);
+  grp.add(mantle);
+
+  const finGeo = new THREE.BoxGeometry(0.7, 0.04, 0.45);
+  const fin = new THREE.Mesh(finGeo, squidMat);
+  fin.position.set(0, 0.4, -0.3);
+  grp.add(fin);
+
+  const tentacleGeo = new THREE.CylinderGeometry(0.03, 0.02, 0.6, 5);
+  for (let i = -2; i <= 2; i++) {
+    const t = new THREE.Mesh(tentacleGeo, squidMat);
+    t.position.set(i * 0.08, 0.35, 0.6);
+    t.rotation.x = 0.4;
+    grp.add(t);
+  }
+
+  const inkSac = new THREE.Mesh(new THREE.SphereGeometry(0.15, 6, 6), inkMat);
+  inkSac.position.set(0, 0.38, 0.15);
+  grp.add(inkSac);
+
+  return grp;
+}
+
+export function createVegeBasketMesh() {
+  const grp = new THREE.Group();
+  const basketMat = lam({ color: 0x874d00 });
+  const tomatoMat = lam({ color: 0xff3b30 });
+  const greenMat = lam({ color: 0x34c759 });
+  const cornMat = lam({ color: 0xffcc00 });
+
+  const bGeo = new THREE.CylinderGeometry(0.5, 0.38, 0.38, 10);
+  const basket = new THREE.Mesh(bGeo, basketMat);
+  basket.position.y = 0.19;
+  grp.add(basket);
+
+  const tomato = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), tomatoMat);
+  tomato.position.set(-0.16, 0.42, 0.08);
+  grp.add(tomato);
+
+  const cabbage = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), greenMat);
+  cabbage.position.set(0.15, 0.44, -0.08);
+  grp.add(cabbage);
+
+  const corn = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.48, 6), cornMat);
+  corn.rotation.z = 0.6;
+  corn.position.set(0, 0.46, 0.15);
+  grp.add(corn);
+
+  return grp;
 }

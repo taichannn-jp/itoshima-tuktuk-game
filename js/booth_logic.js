@@ -15,10 +15,12 @@ export const EVENT_EMOTION_FALLBACK = Object.freeze({
   big_rank_change: 'excited',
   rank_change: 'excited',
   lead_change: 'excited',
+  item_hit: 'surprised',
   crash: 'surprised',
   spin: 'surprised',
   off_course: 'surprised',
   lap_complete: 'neutral',
+  item_use: 'neutral',
   spot_enter: 'neutral',
   banter: 'neutral',
   periodic: 'neutral',
@@ -26,6 +28,9 @@ export const EVENT_EMOTION_FALLBACK = Object.freeze({
 
 export function fallbackEmotionForEvent(type, detail = null) {
   if (type === 'lap_complete' && detail && detail.isFinalLap) {
+    return 'excited';
+  }
+  if (type === 'item_hit' && detail && detail.attackerIsPlayer && !detail.targetIsPlayer) {
     return 'excited';
   }
   if (type === 'rank_change' || type === 'big_rank_change') {
@@ -43,5 +48,5 @@ export function fallbackEmotionForEvent(type, detail = null) {
 
 export function estimateDisplayMs(text) {
   const len = String(text || '').length;
-  return Math.max(3200, Math.min(9500, 1600 + len * 95));
+  return Math.max(3500, Math.min(8500, 1800 + len * 95));
 }

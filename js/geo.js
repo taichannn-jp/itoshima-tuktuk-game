@@ -249,7 +249,7 @@ export const groundH = (x, z) => terrainH(x, z) + humpH(x, z);
 export const COURSE_WIDTH = 14;
 export const OFFCOURSE_SPEED_RATIO = 0.55;
 
-export function buildCourseData({ id, name, badge, subtitle, laps, desc, controlPoints, width = COURSE_WIDTH, step = 12, cpCount = 32 }) {
+export function buildCourseData({ id, name, badge, subtitle, laps, desc, controlPoints, width = COURSE_WIDTH, step = 12, cpCount = 32, itemZones = [] }) {
   const rawPts = catmull(controlPoints, step, true);
   const samples = [];
   let acc = 0;
@@ -287,9 +287,16 @@ export function buildCourseData({ id, name, badge, subtitle, laps, desc, control
     heading: Math.atan2(samples[0].tx, samples[0].tz),
   };
 
+  const resolvedItemZones = itemZones.map(z => ({
+    s: length * z.ratio,
+    count: z.count || 3,
+    label: z.label || '',
+  }));
+
   return {
     id, name, badge, subtitle, nameEn: subtitle, laps, desc,
-    controlPoints, rawPts, samples, length, checkpoints, startGrid, width,
+    controlPoints, rawPts, samples, length, checkpoints, startGrid,
+    itemZones: resolvedItemZones, width,
   };
 }
 
@@ -347,6 +354,12 @@ export const COURSES = {
     width: COURSE_WIDTH,
     step: 8,
     cpCount: 28,
+    itemZones: [
+      { ratio: 0.10, count: 3, label: '駅前通り入口' },
+      { ratio: 0.35, count: 3, label: '南側バイパス' },
+      { ratio: 0.62, count: 3, label: '商店街ストレート' },
+      { ratio: 0.86, count: 3, label: '踏切アプローチ' },
+    ],
   }),
   coast: buildCourseData({
     id: 'coast',
@@ -359,6 +372,12 @@ export const COURSES = {
     width: COURSE_WIDTH,
     step: 12,
     cpCount: 36,
+    itemZones: [
+      { ratio: 0.12, count: 3, label: 'ヤシ並木ストレート' },
+      { ratio: 0.36, count: 3, label: '桜井〜野北海岸' },
+      { ratio: 0.62, count: 3, label: '田園バレー' },
+      { ratio: 0.86, count: 3, label: '加布里〜サンセット' },
+    ],
   }),
   mountain: buildCourseData({
     id: 'mountain',
@@ -371,6 +390,12 @@ export const COURSES = {
     width: COURSE_WIDTH,
     step: 10,
     cpCount: 28,
+    itemZones: [
+      { ratio: 0.12, count: 3, label: '前原南〜登坂入口' },
+      { ratio: 0.38, count: 3, label: '白糸〜雷山ヘアピン' },
+      { ratio: 0.65, count: 3, label: '山麓ダウンヒル' },
+      { ratio: 0.88, count: 3, label: '伊都菜彩ストレート' },
+    ],
   }),
   peninsula: buildCourseData({
     id: 'peninsula',
@@ -383,6 +408,12 @@ export const COURSES = {
     width: COURSE_WIDTH,
     step: 12,
     cpCount: 48,
+    itemZones: [
+      { ratio: 0.12, count: 3, label: 'サンセットロード' },
+      { ratio: 0.38, count: 3, label: '前原〜白糸アプローチ' },
+      { ratio: 0.64, count: 3, label: '雷山山麓〜伊都菜彩' },
+      { ratio: 0.86, count: 3, label: '加布里シーサイド' },
+    ],
   }),
 };
 

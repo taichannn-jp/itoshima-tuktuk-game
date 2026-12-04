@@ -19,13 +19,30 @@ export const VALID_MODES = Object.freeze([
 
 export const STORAGE_KEY_COMMENTARY_MODE = 'itoshima_commentary_mode';
 export const DEFAULT_MAX_SPEECH_QUEUE = 2;
-export const DEFAULT_MAX_FEED_ITEMS = 6;
+export const DEFAULT_MAX_FEED_ITEMS = 12;
+export const DEFAULT_MAX_VISIBLE_ITEMS = 2;
+
+export const ITEM_LABELS_JA = Object.freeze({
+  egg: 'つまんでごらんの卵',
+  oyster: '糸島牡蠣の殻',
+  salt: 'またいちの塩（ダッシュ）',
+  bream: '糸島天然真鯛（無敵）',
+  milk: '糸島物語の牛乳（巨大化）',
+  yamakasa: '前原の山笠（神輿突進）',
+  amaou: '糸島あまおう（苺スリップ）',
+  squid: '玄界灘のイカ（イカ墨）',
+  pork: '糸島豚（突進タックル）',
+  charcoal: '牡蠣小屋の炭火',
+  meoto: '夫婦岩ブロック',
+  vege: '伊都菜彩の野菜（回復加速）',
+});
 
 export const EVENT_PRIORITIES = Object.freeze({
   race_finish: 100,
   banter_reply: 95,
   crash: 88,
   final_lap: 86,
+  item_hit: 85,
   best_lap: 85,
   big_rank_change: 84,
   lead_change: 84,
@@ -33,7 +50,9 @@ export const EVENT_PRIORITIES = Object.freeze({
   lap_complete: 76,
   off_course: 72,
   rank_change: 70,
+  item_use: 62,
   mini_turbo: 62,
+  item_miss: 60,
   race_start: 58,
   spot_enter: 45,
   banter: 35,
@@ -66,7 +85,7 @@ export function findNearestSpot(x, z, spots = SPOTS, maxDist = 240) {
   return best;
 }
 
-export function buildRaceSnapshot(race, event = null, _recentItems = [], spots = SPOTS) {
+export function buildRaceSnapshot(race, event = null, recentItems = [], spots = SPOTS) {
   if (!race || !race.player || !Array.isArray(race.racers)) {
     return null;
   }
@@ -110,6 +129,15 @@ export function buildRaceSnapshot(race, event = null, _recentItems = [], spots =
   if (player.isOffCourse) flags.push('コース外');
   if (race.isWrongWay) flags.push('逆走中');
 
+  const compactItems = Array.isArray(recentItems)
+    ? recentItems.slice(-4).map((it) => ({
+        who: it.racerName || it.attackerName || 'レーサー',
+        item: ITEM_LABELS_JA[it.item] || it.item,
+        ...(it.targetName ? { target: it.targetName } : {}),
+        ...(it.kind ? { kind: it.kind } : {}),
+      }))
+    : [];
+
   const snapshot = {
     course: race.course?.name || race.currentCourseId || '糸島半島一周GP',
     t: elapsedSec,
@@ -119,6 +147,7 @@ export function buildRaceSnapshot(race, event = null, _recentItems = [], spots =
     speed: `${speed.kmh}km/h(${speed.band})`,
     standings,
     nearby: nearbyRivals.slice(0, 3),
+    items: compactItems,
     spot: spot ? spot.name : null,
     event: event
       ? {
@@ -127,6 +156,9 @@ export function buildRaceSnapshot(race, event = null, _recentItems = [], spots =
         }
       : { type: 'periodic' },
   };
+  if (player.item && !player.itemRolling) {
+    snapshot.holding = ITEM_LABELS_JA[player.item] || player.item;
+  }
   if (flags.length > 0) snapshot.state = flags;
   return snapshot;
 }
@@ -251,10 +283,13 @@ export class CommentaryManager {
     this.rng = typeof options.rng === 'function' ? options.rng : Math.random;
     this.spots = options.spots || SPOTS;
     this.maxFeedItems = options.maxFeedItems ?? DEFAULT_MAX_FEED_ITEMS;
+    this.maxVisibleItems = options.maxVisibleItems ?? DEFAULT_MAX_VISIBLE_ITEMS;
     this.speakDurationMs = options.speakDurationMs ?? null;
+    this.displayDurationMs = options.displayDurationMs ?? null;
     this.staleEventMs = options.staleEventMs ?? 10000;
 
     this.onCommentary = typeof options.onCommentary === 'function' ? options.onCommentary : null;
+    this.onFeedChange = typeof options.onFeedChange === 'function' ? options.onFeedChange : null;
     this.onStatusChange = typeof options.onStatusChange === 'function' ? options.onStatusChange : null;
 
     this.speech = options.speechQueue || new SpeechQueue({ maxQueue: DEFAULT_MAX_SPEECH_QUEUE });
@@ -281,9 +316,13 @@ export class CommentaryManager {
     this.banterAccSec = 0;
     this.nextBanterIntervalSec = 15 + this.rng() * 6;
     this.speakingUntilMs = 0;
+    this.speakingHardLimitMs = 0;
     this.emittedCountThisRace = 0;
     this.pendingQueue = [];
+    this.recentItems = [];
+    this.itemHistory = [];
     this.feed = [];
+    this.visibleFeed = [];
     this.lastObservedRank = null;
     this.lastLeaderName = null;
     this.rankDebounceTimer = 0;
@@ -330,7 +369,10 @@ export class CommentaryManager {
     if (nextMode === COMMENTARY_MODES.OFF) {
       this.pendingQueue = [];
       this.speakingUntilMs = 0;
+      this.speakingHardLimitMs = 0;
+      this.visibleFeed = [];
       this.speech.clear();
+      if (this.onFeedChange) this.onFeedChange([]);
     } else if (nextMode === COMMENTARY_MODES.VOICE) {
       if (fromUserGesture) this.speech.unlock();
     } else {
@@ -366,6 +408,30 @@ export class CommentaryManager {
     return [...this.feed];
   }
 
+  getVisibleFeed(now = this.nowFn()) {
+    return this.visibleFeed.filter((e) => !Number.isFinite(e.expiresAt) || now < e.expiresAt);
+  }
+
+  pruneExpiredVisibleFeed(now = this.nowFn()) {
+    const before = this.visibleFeed.length;
+    if (before === 0) return false;
+    const next = this.visibleFeed.filter((e) => !Number.isFinite(e.expiresAt) || now < e.expiresAt);
+    if (next.length !== before) {
+      this.visibleFeed = next;
+      if (this.onFeedChange) this.onFeedChange(this.getVisibleFeed(now));
+      return true;
+    }
+    return false;
+  }
+
+  getItemHistory() {
+    if (this.raceRef && typeof this.raceRef.getItemHistory === 'function') {
+      const raceHist = this.raceRef.getItemHistory();
+      if (raceHist.length > 0) return raceHist;
+    }
+    return [...this.itemHistory];
+  }
+
   startRace(race, { fromUserGesture = false } = {}) {
     this.raceRef = race || null;
     this.raceEpoch += 1;
@@ -377,9 +443,13 @@ export class CommentaryManager {
     this.banterAccSec = 0;
     this.nextBanterIntervalSec = 15 + this.rng() * 6;
     this.speakingUntilMs = 0;
+    this.speakingHardLimitMs = 0;
     this.emittedCountThisRace = 0;
     this.pendingQueue = [];
+    this.recentItems = [];
+    this.itemHistory = [];
     this.feed = [];
+    this.visibleFeed = [];
     this.lastObservedRank = race?.player?.rank ?? null;
     const sorted = Array.isArray(race?.racers)
       ? [...race.racers].sort((a, b) => (a.rank || 99) - (b.rank || 99))
@@ -399,6 +469,7 @@ export class CommentaryManager {
     if (fromUserGesture && this.mode === COMMENTARY_MODES.VOICE) {
       this.speech.unlock();
     }
+    if (this.onFeedChange) this.onFeedChange([]);
     if (this.onStatusChange) this.onStatusChange(this.getStatusInfo());
   }
 
@@ -410,9 +481,27 @@ export class CommentaryManager {
   isCurrentlySpeaking(now = this.nowFn()) {
     if (now < this.speakingUntilMs) return true;
     if (this.voiceEnabled && this.speech.isSupported() && this.speech.unlocked && this.speech.speaking) {
-      return true;
+      // iOS Safari 等で speechSynthesis.onend が発火せず詰まるのを防ぐ上限ガード
+      if (now < this.speakingHardLimitMs) return true;
+      this.speech.clear();
     }
     return false;
+  }
+
+  _recordLocalItemHistory(kind, detail, now) {
+    const item = detail?.item || detail?.source || null;
+    if (!item || item === 'train') return;
+    this.itemHistory.push({
+      kind,
+      item,
+      racerId: detail?.racerId || detail?.attackerId || null,
+      racerName: detail?.racerName || detail?.attackerName || null,
+      targetName: detail?.targetName || null,
+      isPlayer: Boolean(detail?.isPlayer || detail?.attackerIsPlayer || detail?.targetIsPlayer),
+      atMs: now,
+      at: Math.round((Number(this.raceRef?.raceTime) || 0) * 100) / 100,
+    });
+    if (this.itemHistory.length > 24) this.itemHistory.shift();
   }
 
   notifyEvent(type, detail = null, race = this.raceRef) {
@@ -420,11 +509,42 @@ export class CommentaryManager {
     if (this.mode === COMMENTARY_MODES.OFF || !this.raceRef) return false;
 
     const now = this.nowFn();
+
+    if (type === 'item_use' && detail) {
+      this.recentItems.push({
+        racerId: detail.racerId,
+        racerName: detail.racerName,
+        item: detail.item,
+        isPlayer: Boolean(detail.isPlayer),
+        at: now,
+      });
+      if (this.recentItems.length > 8) this.recentItems.shift();
+      this._recordLocalItemHistory('use', detail, now);
+    } else if (type === 'item_hit' && detail) {
+      this._recordLocalItemHistory('hit', detail, now);
+    } else if (type === 'item_miss' && detail) {
+      this._recordLocalItemHistory('miss', detail, now);
+    }
+
     let priority = EVENT_PRIORITIES[type] ?? EVENT_PRIORITIES.periodic;
     let summary = '';
 
     if (type === 'race_start') {
       summary = detail?.rocketStart ? 'ロケットスタート成功！' : 'レーススタート！';
+    } else if (type === 'item_use') {
+      const itemJa = ITEM_LABELS_JA[detail?.item] || detail?.item || 'アイテム';
+      summary = `${detail?.racerName || 'レーサー'}が「${itemJa}」を使用`;
+      if (detail?.isPlayer) priority += 6;
+    } else if (type === 'item_hit') {
+      const srcJa = ITEM_LABELS_JA[detail?.source] || detail?.source || 'アイテム';
+      summary = detail?.attackerName
+        ? `${detail.attackerName}の${srcJa}で${detail?.targetName || '相手'}に命中！`
+        : `${detail?.targetName || 'レーサー'}が${srcJa}に被弾！`;
+      if (detail?.targetIsPlayer || detail?.attackerIsPlayer) priority += 5;
+      this.lastSpinEventAt = now;
+    } else if (type === 'item_miss') {
+      const itemJa = ITEM_LABELS_JA[detail?.item] || detail?.item || 'アイテム';
+      summary = `${detail?.racerName || 'レーサー'}の「${itemJa}」が空振り`;
     } else if (type === 'crash') {
       summary = `${detail?.targetName || 'プレイヤー'}が障害物に接触！`;
       if (detail?.targetIsPlayer) priority += 6;
@@ -492,6 +612,9 @@ export class CommentaryManager {
     if (this.mode === COMMENTARY_MODES.OFF || !this.active || this.paused || !this.raceRef) return;
 
     const r = this.raceRef;
+    const now = this.nowFn();
+    this.pruneExpiredVisibleFeed(now);
+
     const isRacing = r.state === 'RACING';
     const isFinished = r.state === 'FINISHED';
 
@@ -556,13 +679,14 @@ export class CommentaryManager {
         this.offCourseHoldSec = Math.max(0, this.offCourseHoldSec - dt * 2);
       }
 
-      // 4. 強スライド検知
+      // 4. スピン・強スライド検知
+      const spinningNow = (Number(p?.spinTimer) || 0) > 0.4;
       const hardSlide = (Number(p?.driftMag) || 0) > 7.5 && Math.abs(Number(p?.speed) || 0) > 8.0;
-      if (hardSlide && !this.wasDriftingHard && now - this.lastSpinEventAt >= 12000) {
+      if ((spinningNow || hardSlide) && !this.wasDriftingHard && now - this.lastSpinEventAt >= 12000) {
         this.lastSpinEventAt = now;
         this.notifyEvent('spin', { targetName: p?.name, targetIsPlayer: true, kind: 'spin' }, r);
       }
-      this.wasDriftingHard = hardSlide;
+      this.wasDriftingHard = spinningNow || hardSlide;
 
       // 5. 実在名所スポット進入検知
       if ((Number(r.raceTime) || 0) > 3.0 && p) {
@@ -601,12 +725,19 @@ export class CommentaryManager {
   _emitCommentaryEntry(entry, now = this.nowFn()) {
     this.emittedCountThisRace += 1;
     const speakMs = this.speakDurationMs !== null ? this.speakDurationMs : estimateDisplayMs(entry.text);
+    const displayMs = this.displayDurationMs !== null ? this.displayDurationMs : Math.max(3800, speakMs + 600);
     this.speakingUntilMs = now + Math.max(0, speakMs);
+    this.speakingHardLimitMs = now + Math.max(4500, Math.round(speakMs * 1.6));
+    entry.expiresAt = now + displayMs;
 
     this.feed.push(entry);
     if (this.feed.length > this.maxFeedItems) this.feed.shift();
 
+    this.visibleFeed.push(entry);
+    while (this.visibleFeed.length > this.maxVisibleItems) this.visibleFeed.shift();
+
     if (this.onCommentary) this.onCommentary(entry, this.getFeed());
+    if (this.onFeedChange) this.onFeedChange(this.getVisibleFeed(now));
     if (this.voiceEnabled && !this.paused) {
       this.speech.enqueue(entry.text, { speaker: entry.speaker || SPEAKERS.ANNOUNCER });
     }
@@ -627,14 +758,16 @@ export class CommentaryManager {
     if (this.pendingQueue.length === 0) return null;
 
     const nextEvent = this.pendingQueue.shift();
-    const snapshot = buildRaceSnapshot(this.raceRef, nextEvent, [], this.spots);
+    const hist = this.getItemHistory();
+    const recentForContext = hist.length > 0 ? hist : this.recentItems;
+    const snapshot = buildRaceSnapshot(this.raceRef, nextEvent, recentForContext, this.spots);
     if (!snapshot) return null;
 
     const selected = this.patternEngine.selectForEvent({
       event: nextEvent,
       snapshot,
       race: this.raceRef,
-      recentItems: [],
+      recentItems: recentForContext,
       nowMs: now,
     });
     if (!selected) return null;

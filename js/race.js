@@ -2,7 +2,16 @@
 import * as THREE from 'three';
 import * as G from './geo.js';
 import * as X from './tex.js';
-import { collide } from './world.js';
+import {
+  collide,
+  createChickenMesh,
+  createOysterShellMesh,
+  createEggMesh,
+  createYamakasaMesh,
+  createAmaouMesh,
+  createCharcoalMesh,
+  createMiniMeotoMesh,
+} from './world.js';
 
 const { groundH, SIZE, X0, Z0, clamp, lerp } = G;
 
@@ -137,7 +146,18 @@ export function createTukTukModel(cfg = RACER_CONFIGS[0]) {
   cap.position.set(0, 2.1, 0.15);
   drv.add(torso, hd, cap);
 
-  // ブースト排気炎（ミニターボ・ロケットスタート用）
+  // 無敵オーラメッシュ（天然真鯛使用時に点灯）
+  const auraGeo = new THREE.SphereGeometry(2.3, 16, 12);
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0xffd700, transparent: true, opacity: 0,
+    wireframe: true, side: THREE.DoubleSide,
+  });
+  const auraMesh = new THREE.Mesh(auraGeo, auraMat);
+  auraMesh.position.set(0, 1.1, 0);
+  auraMesh.visible = false;
+  rig.add(auraMesh);
+
+  // ブースト排気炎（ミニターボ・ロケットスタート・またいちの塩用）
   const flameGeo = new THREE.ConeGeometry(0.22, 1.0, 6);
   flameGeo.rotateX(-Math.PI / 2);
   const flameMat = new THREE.MeshBasicMaterial({ color: 0x40a9ff, transparent: true, opacity: 0 });
@@ -147,7 +167,14 @@ export function createTukTukModel(cfg = RACER_CONFIGS[0]) {
   flameR.position.set(0.4, 0.5, -1.6);
   rig.add(flameL, flameR);
 
-  return { carGroup: car, rig, wF, wL, wR, drv, boostFlames: { flameL, flameR, flameMat } };
+  // 前原の山笠（キラー突進時に車体全体を覆う神輿3Dモデル）
+  const yamakasaMesh = createYamakasaMesh();
+  yamakasaMesh.position.set(0, 0.25, 0);
+  yamakasaMesh.scale.set(1.2, 1.2, 1.2);
+  yamakasaMesh.visible = false;
+  rig.add(yamakasaMesh);
+
+  return { carGroup: car, rig, wF, wL, wR, drv, auraMesh, boostFlames: { flameL, flameR, flameMat }, yamakasaMesh };
 }
 
 export class RaceManager {
@@ -158,9 +185,14 @@ export class RaceManager {
     this.countdownTimer = 3.8;
     this.raceTime = 0;
     this.racers = [];
+    this.activeProjectiles = [];
+    this.activeChickens = [];
+    this.activeTraps = [];
     this.onRaceEvent = null;
     this.isWrongWay = false;
+    this.playerInkTimer = 0;
     this.resultShown = false;
+    this.itemHistory = [];
     this.playerBestLapTime = Infinity;
     this.lastCrashEmitAt = -10;
     this.visible = false;
@@ -168,6 +200,19 @@ export class RaceManager {
     this.initRacers();
     this.loadCourse(courseId, null, false);
     this.setVisible(false);
+  }
+
+  recordItemHistory(entry) {
+    if (!entry) return;
+    this.itemHistory.push({
+      ...entry,
+      at: Math.round((Number(this.raceTime) || 0) * 100) / 100,
+    });
+    if (this.itemHistory.length > 24) this.itemHistory.shift();
+  }
+
+  getItemHistory() {
+    return [...this.itemHistory];
   }
 
   emitEvent(type, detail = null) {
@@ -188,7 +233,23 @@ export class RaceManager {
         speed: 0, steer: 0, pitch: 0, roll: 0, spin: 0, shake: 0,
         grounded: true,
         drift: 0, driftDir: 0, driftTime: 0, miniTurboLevel: 0, driftMag: 0,
+        spinTimer: 0,
         boostTimer: 0,
+        invincibleTimer: 0,
+        giantTimer: 0,
+        yamakasaTimer: 0,
+        porkTimer: 0,
+        charcoalSlowTimer: 0,
+        aiSquidBlindTimer: 0,
+        squashTimer: 0,
+        curScaleXZ: 1.0,
+        curScaleY: 1.0,
+        item: null,
+        itemRolling: false,
+        itemRollTimer: 0,
+        itemRollDisplay: null,
+        itemNext: null,
+        itemUsed: false,
         inputThr: 0, inputBrk: 0, inputStr: 0,
         lap: 0, nextCp: 1, passedCpCount: 0,
         s: 0, totalProgress: 0, rank: idx + 1,
@@ -196,6 +257,7 @@ export class RaceManager {
         lapTimes: [], currentLapTime: 0,
         laneOffset: (Math.random() - 0.5) * 4.4,
         aiAggression: (cfg.aggression || 1.0) * (0.97 + Math.random() * 0.06),
+        aiItemDecisionTimer: 1.0 + Math.random() * 2.0,
         aiStuckTimer: 0, aiUnstuckTimer: 0, aiUnstuckDir: 1.0,
         isOffCourse: false, courseDist: 0,
       };
@@ -209,6 +271,9 @@ export class RaceManager {
     for (const r of this.racers) {
       if (r.carGroup) r.carGroup.visible = this.visible;
     }
+    for (const p of this.activeProjectiles) if (p.mesh) p.mesh.visible = this.visible;
+    for (const c of this.activeChickens) if (c.mesh) c.mesh.visible = this.visible;
+    for (const t of this.activeTraps) if (t.mesh) t.mesh.visible = this.visible;
   }
 
   loadCourse(courseId = 'maebara', world = null, startCountdown = true) {
@@ -223,8 +288,17 @@ export class RaceManager {
     this.state = startCountdown ? 'COUNTDOWN' : 'IDLE';
     this.resultShown = false;
     this.isWrongWay = false;
+    this.playerInkTimer = 0;
+    this.itemHistory = [];
     this.playerBestLapTime = Infinity;
     this.lastCrashEmitAt = -10;
+
+    this.activeProjectiles.forEach((p) => { if (p.mesh && this.scene) this.scene.remove(p.mesh); });
+    this.activeChickens.forEach((c) => { if (c.mesh && this.scene) this.scene.remove(c.mesh); });
+    this.activeTraps.forEach((t) => { if (t.mesh && this.scene) this.scene.remove(t.mesh); });
+    this.activeProjectiles = [];
+    this.activeChickens = [];
+    this.activeTraps = [];
 
     const s0 = this.circuitSamples[0];
     const th = Math.atan2(s0.tx, s0.tz);
@@ -244,7 +318,12 @@ export class RaceManager {
       r.steer = r.pitch = r.roll = r.spin = r.shake = 0;
       r.grounded = true;
       r.drift = 0; r.driftDir = 0; r.driftTime = 0; r.miniTurboLevel = 0; r.driftMag = 0;
-      r.boostTimer = 0;
+      r.spinTimer = 0; r.boostTimer = 0; r.invincibleTimer = 0;
+      r.giantTimer = 0; r.yamakasaTimer = 0; r.porkTimer = 0;
+      r.charcoalSlowTimer = 0; r.aiSquidBlindTimer = 0; r.squashTimer = 0;
+      r.curScaleXZ = 1.0; r.curScaleY = 1.0;
+      r.item = null; r.itemRolling = false; r.itemRollTimer = 0; r.itemRollDisplay = null; r.itemNext = null; r.itemUsed = false;
+      r.aiItemDecisionTimer = 1.0 + Math.random() * 2.0;
       r.inputThr = 0; r.inputBrk = 0; r.inputStr = 0;
       r.lap = 0; r.nextCp = 1; r.passedCpCount = 0;
       r.s = Math.max(0, this.circuitLength + forwardOff);
@@ -261,6 +340,9 @@ export class RaceManager {
         r.carGroup.position.set(gx, gy, gz);
         r.carGroup.rotation.y = th;
       }
+      if (r.rig) r.rig.scale.set(1, 1, 1);
+      if (r.auraMesh) r.auraMesh.visible = false;
+      if (r.yamakasaMesh) r.yamakasaMesh.visible = false;
       if (r.boostFlames) r.boostFlames.flameMat.opacity = 0;
     });
 
@@ -302,6 +384,7 @@ export class RaceManager {
 
   update(dt, playerInput, world, countdownDt = dt) {
     if (this.state === 'IDLE') return;
+    if (this.playerInkTimer > 0) this.playerInkTimer = Math.max(0, this.playerInkTimer - dt);
 
     if (this.state === 'COUNTDOWN') {
       this.updateCountdown(countdownDt, playerInput, world);
@@ -312,10 +395,13 @@ export class RaceManager {
     if (this.state === 'RACING') {
       this.raceTime += dt;
       this.updateRacers(dt, playerInput);
+      this.updateItemsAndProjectiles(dt);
+      this.checkItemBoxCollisions(world);
       this.updateRanks();
     } else if (this.state === 'FINISHED') {
       this.raceTime += dt;
       this.updateRacers(dt, { thr: 0, brk: 0, str: 0, hb: 0, finishedCruise: true });
+      this.updateItemsAndProjectiles(dt);
     }
   }
 
@@ -363,8 +449,28 @@ export class RaceManager {
   }
 
   updatePlayerRacer(r, dt, input) {
-    const thr = input.thr ? 1 : 0;
     const brk = input.brk ? 1 : 0;
+
+    // アイテム使用（キーボード Shift/L または画面アイテムスロットタップ）
+    if (input.useItem && !r.itemUsed) {
+      r.itemUsed = true;
+      this.useItem(r, brk > 0);
+    }
+    if (!input.useItem) {
+      r.itemUsed = false;
+    }
+
+    if (r.spinTimer > 0) {
+      r.spinTimer -= dt;
+      r.steer = 0;
+      r.inputThr = 0;
+      r.inputBrk = 0;
+      r.inputStr = 0;
+      r.inputHb = 0;
+      return;
+    }
+
+    const thr = input.thr ? 1 : 0;
     const str = clamp(Number(input.str) || 0, -1, 1);
     const hb = input.hb ? 1 : 0;
 
@@ -396,6 +502,15 @@ export class RaceManager {
   }
 
   updateAIRacer(r, dt) {
+    if (r.spinTimer > 0) {
+      r.spinTimer -= dt;
+      r.inputThr = 0;
+      r.inputBrk = 0;
+      r.inputStr = 0;
+      r.inputHb = 0;
+      return;
+    }
+
     if (r.aiUnstuckTimer > 0) {
       r.aiUnstuckTimer -= dt;
       r.inputThr = 0;
@@ -462,9 +577,10 @@ export class RaceManager {
 
     let strDiff = angDiff(r.h, targetAngle);
 
-    // ライバル追い抜き回避
+    // ライバル追い抜き回避 & ニワトリ・トラップ回避
     let dodgeBias = 0;
     let inSlipstream = false;
+    const avoidDist = 34.0;
     const fx = Math.sin(r.h), fz = Math.cos(r.h);
     const rx = -Math.cos(r.h), rz = Math.sin(r.h);
     for (const rival of this.racers) {
@@ -477,6 +593,22 @@ export class RaceManager {
         dodgeBias += (lat >= 0 ? -1.1 : 1.1) * (1.0 - fwd / 22.0) * (r.aiAggression || 1.0);
       }
     }
+    for (const ch of this.activeChickens) {
+      const dx = ch.x - r.x, dz = ch.z - r.z;
+      const fwd = dx * fx + dz * fz;
+      if (fwd > 2.0 && fwd < avoidDist) {
+        const lat = dx * rx + dz * rz;
+        if (Math.abs(lat) < 3.4) dodgeBias += (lat >= 0 ? -1.0 : 1.0) * (1.0 - fwd / avoidDist);
+      }
+    }
+    for (const tr of this.activeTraps) {
+      const dx = tr.x - r.x, dz = tr.z - r.z;
+      const fwd = dx * fx + dz * fz;
+      if (fwd > 2.0 && fwd < avoidDist * 0.8) {
+        const lat = dx * rx + dz * rz;
+        if (Math.abs(lat) < 3.0) dodgeBias += (lat >= 0 ? -1.0 : 1.0) * (1.0 - fwd / (avoidDist * 0.8));
+      }
+    }
 
     strDiff += clamp(dodgeBias * 0.85 * (r.avoidSkill || 1.0), -1.1, 1.1);
     r.inputStr = -clamp(strDiff * (2.6 * (r.cornerSkill || 1.0)), -1, 1);
@@ -484,9 +616,16 @@ export class RaceManager {
 
     // 速度と軽いラバーバンド
     const lead = r.totalProgress - this.player.totalProgress;
+    const isLateRace = (r.lap >= Math.max(1, this.totalLaps - 1) || (this.raceTime > 60 && r.rank > 1));
     let targetSpeed = 25.8 * (r.speedMult || 1.0) * (r.aiAggression || 1.0);
-    if (r.isOffCourse) targetSpeed *= G.OFFCOURSE_SPEED_RATIO;
+    const hasImmunity = (r.porkTimer > 0 || r.boostTimer > 0 || r.giantTimer > 0 || r.invincibleTimer > 0 || r.yamakasaTimer > 0);
+    if (r.isOffCourse && !hasImmunity) targetSpeed *= G.OFFCOURSE_SPEED_RATIO;
     if (inSlipstream) targetSpeed *= 1.05;
+    if (r.aiSquidBlindTimer > 0) {
+      r.aiSquidBlindTimer -= dt;
+      targetSpeed *= 0.82;
+      r.inputStr = clamp(r.inputStr + Math.sin(this.raceTime * 8 + Number(r.num || 1)) * 0.25, -1, 1);
+    }
 
     if (lead > 55) targetSpeed *= 0.88;
     else if (lead < -45) targetSpeed *= 1.14;
@@ -508,21 +647,119 @@ export class RaceManager {
       r.inputThr = 0.15;
       r.inputBrk = r.speed > targetSpeed + 2.0 ? clamp((r.speed - targetSpeed) / 4.0, 0.35, 0.85) : 0;
     }
+
+    // AI アイテム使用戦略（全12アイテム対応・糸島カート正本より移植）
+    if (r.item && !r.itemRolling) {
+      r.aiItemDecisionTimer -= dt;
+      if (r.aiItemDecisionTimer <= 0) {
+        r.aiItemDecisionTimer = 1.0 + Math.random() * 1.6;
+        let shouldShoot = false;
+        let isBackwards = false;
+        let minAheadDist = 999;
+        let minBehindDist = 999;
+        for (const o of this.racers) {
+          if (o === r) continue;
+          const d = o.totalProgress - r.totalProgress;
+          if (d > 0 && d < minAheadDist) minAheadDist = d;
+          if (d < 0 && -d < minBehindDist) minBehindDist = -d;
+        }
+
+        if (r.item === 'salt') {
+          shouldShoot = (totalCurvature < 0.25 || lead < -15 || isLateRace);
+        } else if (r.item === 'oyster') {
+          if (minBehindDist < 16.0) { shouldShoot = true; isBackwards = true; }
+          else if (minAheadDist < 35.0) { shouldShoot = true; isBackwards = false; }
+          else if (totalCurvature > 0.3) { shouldShoot = true; isBackwards = true; }
+          else shouldShoot = (Math.random() < 0.25);
+        } else if (r.item === 'egg') {
+          shouldShoot = (minAheadDist < 40.0 || Math.random() < 0.45);
+        } else if (r.item === 'milk') {
+          shouldShoot = (minAheadDist < 25.0 || minBehindDist < 15.0 || r.rank >= 3);
+        } else if (r.item === 'yamakasa') {
+          shouldShoot = (r.rank >= 2 || lead < -10);
+        } else if (r.item === 'bream') {
+          shouldShoot = true;
+        } else if (r.item === 'amaou') {
+          shouldShoot = (minBehindDist < 20.0 || totalCurvature > 0.3 || Math.random() < 0.35);
+          isBackwards = true;
+        } else if (r.item === 'squid') {
+          shouldShoot = (r.rank >= 2 || lead < 0 || Math.random() < 0.5);
+        } else if (r.item === 'pork') {
+          shouldShoot = (minAheadDist < 32.0 || totalCurvature < 0.3 || isLateRace);
+        } else if (r.item === 'charcoal') {
+          if (minBehindDist < 18.0 || totalCurvature > 0.35) { shouldShoot = true; isBackwards = true; }
+          else if (minAheadDist < 24.0) { shouldShoot = true; isBackwards = false; }
+          else shouldShoot = (Math.random() < 0.3);
+        } else if (r.item === 'meoto') {
+          shouldShoot = (r.rank === 1 || minBehindDist < 22.0 || Math.random() < 0.4);
+          isBackwards = true;
+        } else if (r.item === 'vege') {
+          if (r.spinTimer > 0 || r.charcoalSlowTimer > 0 || r.squashTimer > 0) shouldShoot = true;
+          else shouldShoot = (totalCurvature < 0.25 || isLateRace);
+        }
+
+        if (shouldShoot) {
+          this.useItem(r, isBackwards);
+        }
+      }
+    }
   }
 
   updateRacerPhysics(r, dt) {
     if (r.boostTimer > 0) r.boostTimer = Math.max(0, r.boostTimer - dt);
+    if (r.invincibleTimer > 0) r.invincibleTimer = Math.max(0, r.invincibleTimer - dt);
+    if (r.giantTimer > 0) r.giantTimer = Math.max(0, r.giantTimer - dt);
+    if (r.yamakasaTimer > 0) r.yamakasaTimer = Math.max(0, r.yamakasaTimer - dt);
+    if (r.porkTimer > 0) r.porkTimer = Math.max(0, r.porkTimer - dt);
+    if (r.charcoalSlowTimer > 0) r.charcoalSlowTimer = Math.max(0, r.charcoalSlowTimer - dt);
+    if (r.squashTimer > 0) r.squashTimer = Math.max(0, r.squashTimer - dt);
 
     const proj = G.getCoursePathProjection(r.x, r.z, this.course, r.h);
     r.courseDist = proj.dist;
     const isOffCourse = proj.dist > (G.COURSE_WIDTH / 2 + 0.35);
     r.isOffCourse = isOffCourse;
 
+    // 前原の山笠（キラー相当）：神輿に乗ってコースを自動高速突進！
+    if (r.yamakasaTimer > 0) {
+      r.invincibleTimer = Math.max(r.invincibleTimer, 0.5);
+      const targetS = (r.s + 38.0) % this.circuitLength;
+      let targetPt = this.circuitSamples[0], bd = 1e9;
+      for (const s of this.circuitSamples) {
+        const d = Math.abs(s.s - targetS);
+        if (d < bd) { bd = d; targetPt = s; }
+      }
+      const targetAngle = Math.atan2(targetPt.x - r.x, targetPt.z - r.z);
+      r.h += angDiff(r.h, targetAngle) * Math.min(1, dt * 9.0);
+      r.speed = 46.0;
+      r.steer = 0;
+      r.vx = Math.sin(r.h) * r.speed;
+      r.vz = Math.cos(r.h) * r.speed;
+      r.x += r.vx * dt;
+      r.z += r.vz * dt;
+      r.y = groundH(r.x, r.z);
+      r.spin += r.speed * dt / 0.34;
+      return;
+    }
+
     const isBoosting = r.boostTimer > 0;
-    const applyOff = isOffCourse && !isBoosting;
-    const surf = applyOff ? G.OFFCOURSE_SPEED_RATIO : 1.0;
-    const maxV = isBoosting ? 35.0 : 27.0 * surf;
-    const accelScale = isBoosting ? 2.0 : surf;
+    const isInvincible = r.invincibleTimer > 0;
+    const isGiant = r.giantTimer > 0;
+    const isPork = r.porkTimer > 0;
+    const hasImmunity = (isPork || isBoosting || isGiant || isInvincible);
+    const applyOff = isOffCourse && !hasImmunity;
+
+    let maxV = 27.0;
+    let accelScale = 1.0;
+    if (isPork) { maxV = 41.0; accelScale = 2.3; }
+    else if (isBoosting) { maxV = 39.0; accelScale = 2.0; }
+    else if (isGiant) { maxV = 32.5; accelScale = 1.5; }
+    else if (isInvincible) { maxV = 34.0; accelScale = 1.5; }
+    else if (r.charcoalSlowTimer > 0) { maxV = 13.5; accelScale = 0.6; }
+    else if (r.squashTimer > 0) { maxV = 16.0; accelScale = 0.65; }
+    else if (applyOff) {
+      maxV = 27.0 * G.OFFCOURSE_SPEED_RATIO;
+      accelScale = G.OFFCOURSE_SPEED_RATIO;
+    }
 
     const fx = Math.sin(r.h), fz = Math.cos(r.h);
     const rx = -Math.cos(r.h), rz = Math.sin(r.h);
@@ -534,7 +771,7 @@ export class RaceManager {
     const str = r.inputStr || 0;
     const hb = r.inputHb || 0;
 
-    if (isBoosting && vf < maxV) {
+    if ((isBoosting || isPork) && vf < maxV) {
       vf += 22.0 * dt;
     } else if (thr) {
       if (vf < -0.5) vf += 22 * dt;
@@ -562,6 +799,11 @@ export class RaceManager {
     let yaw = -vf * Math.tan(delta) / 1.9;
     if (hb && Math.abs(vf) > 4) yaw *= 1.42;
     r.h += yaw * dt;
+
+    if (r.spinTimer > 0) {
+      r.h += 14.0 * dt;
+      vf *= Math.max(0, 1 - 3.0 * dt);
+    }
 
     const fx2 = Math.sin(r.h), fz2 = Math.cos(r.h);
     const rx2 = -Math.cos(r.h), rz2 = Math.sin(r.h);
@@ -637,10 +879,38 @@ export class RaceManager {
     r.wF.spin.rotation.x = r.wL.spin.rotation.x = r.wR.spin.rotation.x = r.spin;
     r.drv.rotation.z = -r.steer * 0.12;
 
+    let targetScaleY = 1.0, targetScaleXZ = 1.0;
+    if (r.giantTimer > 0) {
+      targetScaleY = targetScaleXZ = 1.85;
+    } else if (r.squashTimer > 0) {
+      targetScaleXZ = 1.35;
+      targetScaleY = 0.35;
+    }
+    r.curScaleY = lerp(r.curScaleY || 1.0, targetScaleY, Math.min(1, dt * 7.0));
+    r.curScaleXZ = lerp(r.curScaleXZ || 1.0, targetScaleXZ, Math.min(1, dt * 7.0));
+    r.rig.scale.set(r.curScaleXZ, r.curScaleY, r.curScaleXZ);
+
+    if (r.yamakasaMesh) {
+      r.yamakasaMesh.visible = (r.yamakasaTimer > 0);
+      if (r.yamakasaMesh.visible) r.yamakasaMesh.rotation.y += dt * 3.5;
+    }
+
+    if (r.auraMesh) {
+      if (r.invincibleTimer > 0 || r.yamakasaTimer > 0) {
+        r.auraMesh.visible = true;
+        r.auraMesh.material.opacity = 0.6 + 0.3 * Math.sin(this.raceTime * 20);
+        r.auraMesh.rotation.y += dt * 6;
+      } else {
+        r.auraMesh.visible = false;
+      }
+    }
+
     if (r.boostFlames) {
-      if (r.boostTimer > 0 || r.miniTurboLevel > 0) {
+      if (r.boostTimer > 0 || r.miniTurboLevel > 0 || r.yamakasaTimer > 0 || r.porkTimer > 0) {
         r.boostFlames.flameMat.opacity = 0.85;
-        r.boostFlames.flameMat.color.setHex(r.miniTurboLevel === 2 ? 0xff4f8b : 0x40a9ff);
+        r.boostFlames.flameMat.color.setHex(
+          r.miniTurboLevel === 2 ? 0xff4f8b : (r.yamakasaTimer > 0 || r.porkTimer > 0 ? 0xff7a45 : 0x40a9ff)
+        );
       } else {
         r.boostFlames.flameMat.opacity = 0;
       }
@@ -742,10 +1012,85 @@ export class RaceManager {
   resolveRacerCollision(r1, r2) {
     const dx = r2.x - r1.x, dz = r2.z - r1.z;
     const d = Math.hypot(dx, dz);
-    const minD = 2.3;
+    const minD = 2.4;
     if (d < minD && d > 1e-4) {
       const pen = (minD - d) * 0.5;
       const nx = dx / d, nz = dz / d;
+
+      const emitCollisionHit = (atk, tgt, src) => {
+        const detail = {
+          attackerId: atk.id,
+          attackerName: atk.name,
+          attackerIsPlayer: !atk.isAI,
+          targetId: tgt.id,
+          targetName: tgt.name,
+          targetIsPlayer: !tgt.isAI,
+          source: src,
+        };
+        this.recordItemHistory({ kind: 'hit', item: src, ...detail });
+        this.emitEvent('item_hit', detail);
+      };
+
+      if (r1.giantTimer > 0 && r2.giantTimer <= 0) {
+        r2.spinTimer = 1.6; r2.squashTimer = 2.4;
+        r2.vx += nx * 18; r2.vz += nz * 18;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r1, r2, 'milk');
+        return;
+      }
+      if (r2.giantTimer > 0 && r1.giantTimer <= 0) {
+        r1.spinTimer = 1.6; r1.squashTimer = 2.4;
+        r1.vx -= nx * 18; r1.vz -= nz * 18;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r2, r1, 'milk');
+        return;
+      }
+
+      if (r1.yamakasaTimer > 0 && r2.yamakasaTimer <= 0) {
+        r2.spinTimer = 1.8;
+        r2.vx += nx * 26; r2.vz += nz * 26;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r1, r2, 'yamakasa');
+        return;
+      }
+      if (r2.yamakasaTimer > 0 && r1.yamakasaTimer <= 0) {
+        r1.spinTimer = 1.8;
+        r1.vx -= nx * 26; r1.vz -= nz * 26;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r2, r1, 'yamakasa');
+        return;
+      }
+
+      if (r1.porkTimer > 0 && r2.porkTimer <= 0) {
+        r2.spinTimer = 1.4;
+        r2.vx += nx * 22; r2.vz += nz * 22;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r1, r2, 'pork');
+        return;
+      }
+      if (r2.porkTimer > 0 && r1.porkTimer <= 0) {
+        r1.spinTimer = 1.4;
+        r1.vx -= nx * 22; r1.vz -= nz * 22;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r2, r1, 'pork');
+        return;
+      }
+
+      if (r1.invincibleTimer > 0 && r2.invincibleTimer <= 0) {
+        r2.spinTimer = 1.4;
+        r2.vx += nx * 18; r2.vz += nz * 18;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r1, r2, 'bream');
+        return;
+      }
+      if (r2.invincibleTimer > 0 && r1.invincibleTimer <= 0) {
+        r1.spinTimer = 1.4;
+        r1.vx -= nx * 18; r1.vz -= nz * 18;
+        if (this.sound && this.sound.hit) this.sound.hit();
+        emitCollisionHit(r2, r1, 'bream');
+        return;
+      }
+
       r1.x -= nx * pen; r1.z -= nz * pen;
       r2.x += nx * pen; r2.z += nz * pen;
 
@@ -755,6 +1100,421 @@ export class RaceManager {
         r2.vx += vrel * 0.7 * nx; r2.vz += vrel * 0.7 * nz;
       }
     }
+  }
+
+  checkItemBoxCollisions(world) {
+    if (!world || !world.itemBoxes) return;
+    for (const b of world.itemBoxes) {
+      if (!b.active) continue;
+      for (const r of this.racers) {
+        const d = Math.hypot(r.x - b.x, r.z - b.z);
+        if (d < 2.3 && (!r.item || r.itemRolling)) {
+          b.active = false;
+          b.respawnTimer = 4.5;
+          this.startItemRoulette(r);
+          if (r === this.player && this.sound && this.sound.itemBox) {
+            this.sound.itemBox();
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  startItemRoulette(r) {
+    r.itemRolling = true;
+    r.itemRollTimer = 1.4;
+
+    let pool = [];
+    if (r.rank === 1) {
+      pool = ['amaou', 'amaou', 'oyster', 'oyster', 'charcoal', 'charcoal', 'meoto', 'meoto', 'vege', 'salt'];
+    } else if (r.rank === 2) {
+      pool = ['salt', 'salt', 'amaou', 'oyster', 'pork', 'pork', 'charcoal', 'vege', 'squid'];
+    } else if (r.rank <= 4) {
+      pool = ['pork', 'pork', 'squid', 'squid', 'salt', 'egg', 'egg', 'milk', 'vege', 'bream'];
+    } else {
+      pool = ['yamakasa', 'yamakasa', 'bream', 'bream', 'milk', 'milk', 'pork', 'squid', 'vege'];
+    }
+    r.itemNext = pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  updateItemRoulette(dt) {
+    const itemList = ['egg', 'oyster', 'salt', 'bream', 'milk', 'yamakasa', 'amaou', 'squid', 'pork', 'charcoal', 'meoto', 'vege'];
+    for (const r of this.racers) {
+      if (r.itemRolling) {
+        r.itemRollTimer -= dt;
+        r.itemRollDisplay = itemList[Math.floor(Math.random() * itemList.length)];
+        if (r.itemRollTimer <= 0) {
+          r.itemRolling = false;
+          r.item = r.itemNext;
+          r.itemRollDisplay = null;
+          if (r === this.player && this.sound && this.sound.itemGet) {
+            this.sound.itemGet();
+          }
+        }
+      }
+    }
+  }
+
+  useItem(r, isBackwards = false) {
+    if (!r.item || r.itemRolling) return;
+    const it = r.item;
+    r.item = null;
+
+    this.recordItemHistory({
+      kind: 'use',
+      racerId: r.id,
+      racerName: r.name,
+      isPlayer: !r.isAI,
+      item: it,
+      backwards: Boolean(isBackwards),
+    });
+
+    this.emitEvent('item_use', {
+      racerId: r.id,
+      racerName: r.name,
+      isPlayer: !r.isAI,
+      item: it,
+      backwards: Boolean(isBackwards),
+    });
+
+    const fx = Math.sin(r.h), fz = Math.cos(r.h);
+
+    if (it === 'egg') {
+      const eggMesh = createEggMesh();
+      eggMesh.position.set(r.x + fx * 2.0, r.y + 1.2, r.z + fz * 2.0);
+      this.scene.add(eggMesh);
+      this.activeProjectiles.push({
+        type: 'egg',
+        mesh: eggMesh,
+        x: r.x + fx * 2.0, y: r.y + 1.2, z: r.z + fz * 2.0,
+        vx: fx * 24 + r.vx * 0.4,
+        vz: fz * 24 + r.vz * 0.4,
+        vy: 8.5,
+        owner: r,
+      });
+      if (this.sound && this.sound.throw) this.sound.throw();
+    } else if (it === 'oyster') {
+      const shellMesh = createOysterShellMesh();
+      if (isBackwards) {
+        const bx = r.x - fx * 2.8, bz = r.z - fz * 2.8;
+        shellMesh.position.set(bx, groundH(bx, bz) + 0.2, bz);
+        this.scene.add(shellMesh);
+        this.activeTraps.push({
+          type: 'oyster_trap',
+          mesh: shellMesh,
+          x: bx, y: groundH(bx, bz), z: bz,
+          life: 25.0,
+          owner: r,
+        });
+      } else {
+        shellMesh.position.set(r.x + fx * 2.2, r.y + 0.4, r.z + fz * 2.2);
+        this.scene.add(shellMesh);
+        this.activeProjectiles.push({
+          type: 'oyster_shell',
+          mesh: shellMesh,
+          x: r.x + fx * 2.2, y: r.y + 0.4, z: r.z + fz * 2.2,
+          vx: fx * 42.0,
+          vz: fz * 42.0,
+          life: 5.0,
+          owner: r,
+        });
+      }
+      if (this.sound && this.sound.throw) this.sound.throw();
+    } else if (it === 'salt') {
+      r.boostTimer = 3.0;
+      if (this.sound && this.sound.boost) this.sound.boost();
+    } else if (it === 'bream') {
+      r.invincibleTimer = 7.0;
+      if (this.sound && this.sound.star) this.sound.star();
+    } else if (it === 'milk') {
+      r.giantTimer = 8.0;
+      r.boostTimer = Math.max(r.boostTimer, 2.0);
+      if (this.sound && this.sound.giant) this.sound.giant();
+    } else if (it === 'yamakasa') {
+      r.yamakasaTimer = 6.0;
+      r.invincibleTimer = 6.0;
+      if (this.sound && this.sound.yamakasa) this.sound.yamakasa();
+    } else if (it === 'amaou') {
+      const amaouMesh = createAmaouMesh();
+      const bx = isBackwards ? (r.x - fx * 2.8) : (r.x + fx * 3.6);
+      const bz = isBackwards ? (r.z - fz * 2.8) : (r.z + fz * 3.6);
+      const by = groundH(bx, bz) + 0.35;
+      amaouMesh.position.set(bx, by, bz);
+      this.scene.add(amaouMesh);
+      this.activeTraps.push({
+        type: 'amaou_trap',
+        mesh: amaouMesh,
+        x: bx, y: by, z: bz,
+        life: 30.0,
+        owner: r,
+      });
+      if (this.sound && this.sound.throw) this.sound.throw();
+    } else if (it === 'squid') {
+      this.racers.forEach((other) => {
+        if (other === r) return;
+        const isTarget = (!r.isAI) || (other.totalProgress > r.totalProgress);
+        if (isTarget) {
+          if (other === this.player) this.playerInkTimer = 5.0;
+          else other.aiSquidBlindTimer = 5.0;
+        }
+      });
+      if (this.sound && this.sound.squidInk) this.sound.squidInk();
+    } else if (it === 'pork') {
+      r.porkTimer = 2.0;
+      r.boostTimer = Math.max(r.boostTimer, 2.0);
+      if (this.sound && this.sound.porkDash) this.sound.porkDash();
+    } else if (it === 'charcoal') {
+      const charMesh = createCharcoalMesh();
+      const cx = isBackwards ? (r.x - fx * 2.8) : (r.x + fx * 5.5);
+      const cz = isBackwards ? (r.z - fz * 2.8) : (r.z + fz * 5.5);
+      const cy = groundH(cx, cz) + 0.2;
+      charMesh.position.set(cx, cy, cz);
+      this.scene.add(charMesh);
+      this.activeTraps.push({
+        type: 'charcoal_zone',
+        mesh: charMesh,
+        x: cx, y: cy, z: cz,
+        radius: 3.5,
+        life: 15.0,
+        owner: r,
+      });
+      if (this.sound && this.sound.charcoalSizzle) this.sound.charcoalSizzle();
+    } else if (it === 'meoto') {
+      const meotoMesh = createMiniMeotoMesh();
+      const mx = isBackwards ? (r.x - fx * 3.5) : (r.x + fx * 4.5);
+      const mz = isBackwards ? (r.z - fz * 3.5) : (r.z + fz * 4.5);
+      const my = groundH(mx, mz);
+      meotoMesh.position.set(mx, my, mz);
+      meotoMesh.rotation.y = r.h + Math.PI / 2;
+      this.scene.add(meotoMesh);
+      this.activeTraps.push({
+        type: 'meoto_rock',
+        mesh: meotoMesh,
+        x: mx, y: my, z: mz,
+        radius: 2.4,
+        life: 25.0,
+        owner: r,
+      });
+      if (this.sound && this.sound.rockThud) this.sound.rockThud();
+    } else if (it === 'vege') {
+      r.spinTimer = 0;
+      r.squashTimer = 0;
+      r.charcoalSlowTimer = 0;
+      r.speed = Math.max(r.speed, 22.0);
+      r.boostTimer = Math.max(r.boostTimer, 1.6);
+      if (this.sound && this.sound.vegeCrunch) this.sound.vegeCrunch();
+    }
+  }
+
+  updateItemsAndProjectiles(dt) {
+    this.updateItemRoulette(dt);
+
+    for (let i = this.activeProjectiles.length - 1; i >= 0; i--) {
+      const p = this.activeProjectiles[i];
+      if (p.type === 'egg') {
+        p.vy -= 22 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.mesh.position.set(p.x, p.y, p.z);
+        p.mesh.rotation.x += dt * 8;
+        p.mesh.rotation.y += dt * 6;
+        const gy = groundH(p.x, p.z);
+        if (p.y <= gy + 0.3) {
+          this.scene.remove(p.mesh);
+          this.activeProjectiles.splice(i, 1);
+          this.spawnChicken(p.x, gy, p.z, p.owner || null);
+          continue;
+        }
+      } else if (p.type === 'oyster_shell') {
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        p.y = groundH(p.x, p.z) + 0.3;
+        p.mesh.position.set(p.x, p.y, p.z);
+        p.mesh.rotation.y += dt * 14;
+        let hit = false;
+        for (const r of this.racers) {
+          if (r === p.owner && p.life > 4.7) continue;
+          const d = Math.hypot(r.x - p.x, r.z - p.z);
+          if (d < 2.0) {
+            this.hitRacer(r, 'oyster', p.owner);
+            hit = true;
+            break;
+          }
+        }
+        if (hit || p.life <= 0) {
+          if (!hit && p.life <= 0 && p.owner) {
+            const missInfo = {
+              racerId: p.owner.id,
+              racerName: p.owner.name,
+              isPlayer: !p.owner.isAI,
+              item: 'oyster',
+            };
+            this.recordItemHistory({ kind: 'miss', ...missInfo });
+            this.emitEvent('item_miss', missInfo);
+          }
+          this.scene.remove(p.mesh);
+          this.activeProjectiles.splice(i, 1);
+          continue;
+        }
+      }
+    }
+
+    for (let i = this.activeChickens.length - 1; i >= 0; i--) {
+      const ch = this.activeChickens[i];
+      ch.life -= dt;
+      ch.walkTimer += dt;
+      ch.h += (Math.sin(ch.walkTimer * 3 + ch.seed) * 1.5) * dt;
+      const spd = 2.8;
+      ch.x += Math.sin(ch.h) * spd * dt;
+      ch.z += Math.cos(ch.h) * spd * dt;
+      ch.y = groundH(ch.x, ch.z);
+      ch.mesh.position.set(ch.x, ch.y, ch.z);
+      ch.mesh.rotation.y = ch.h;
+      if (ch.mesh.wingL) ch.mesh.wingL.rotation.z = Math.sin(ch.walkTimer * 12) * 0.4;
+      if (ch.mesh.wingR) ch.mesh.wingR.rotation.z = -Math.sin(ch.walkTimer * 12) * 0.4;
+      if (ch.mesh.head) ch.mesh.head.position.y = 0.68 + Math.sin(ch.walkTimer * 8) * 0.05;
+
+      for (const r of this.racers) {
+        const d = Math.hypot(r.x - ch.x, r.z - ch.z);
+        if (d < (r.giantTimer > 0 || r.yamakasaTimer > 0 ? 3.4 : 2.0)) {
+          ch.didHit = true;
+          if (r.giantTimer > 0 || r.yamakasaTimer > 0) {
+            ch.life = 0;
+            if (this.sound && this.sound.cluck) this.sound.cluck();
+          } else {
+            this.hitRacer(r, 'egg', ch.owner || null);
+            ch.life = 0;
+            if (this.sound && this.sound.cluck) this.sound.cluck();
+          }
+          break;
+        }
+      }
+
+      if (ch.life <= 0) {
+        if (!ch.didHit && ch.owner) {
+          const missInfo = {
+            racerId: ch.owner.id,
+            racerName: ch.owner.name,
+            isPlayer: !ch.owner.isAI,
+            item: 'egg',
+          };
+          this.recordItemHistory({ kind: 'miss', ...missInfo });
+          this.emitEvent('item_miss', missInfo);
+        }
+        this.scene.remove(ch.mesh);
+        this.activeChickens.splice(i, 1);
+      }
+    }
+
+    for (let i = this.activeTraps.length - 1; i >= 0; i--) {
+      const tr = this.activeTraps[i];
+      tr.life -= dt;
+
+      if (tr.type === 'oyster_trap') {
+        for (const r of this.racers) {
+          const d = Math.hypot(r.x - tr.x, r.z - tr.z);
+          if (d < (r.giantTimer > 0 || r.yamakasaTimer > 0 ? 3.0 : 1.9)) {
+            if (r.giantTimer > 0 || r.yamakasaTimer > 0) tr.life = 0;
+            else { this.hitRacer(r, 'oyster', tr.owner); tr.life = 0; }
+            break;
+          }
+        }
+      } else if (tr.type === 'amaou_trap') {
+        for (const r of this.racers) {
+          const d = Math.hypot(r.x - tr.x, r.z - tr.z);
+          if (d < (r.giantTimer > 0 || r.yamakasaTimer > 0 ? 3.2 : 2.0)) {
+            if (r.giantTimer > 0 || r.yamakasaTimer > 0) tr.life = 0;
+            else {
+              this.hitRacer(r, 'amaou', tr.owner);
+              if (this.sound && this.sound.amaouSlip) this.sound.amaouSlip();
+              tr.life = 0;
+            }
+            break;
+          }
+        }
+      } else if (tr.type === 'charcoal_zone') {
+        if (tr.mesh && tr.mesh.flame) tr.mesh.flame.scale.y = 0.8 + 0.3 * Math.sin(this.raceTime * 12);
+        for (const r of this.racers) {
+          const d = Math.hypot(r.x - tr.x, r.z - tr.z);
+          if (d < tr.radius && r.invincibleTimer <= 0 && r.yamakasaTimer <= 0 && r.giantTimer <= 0) {
+            r.charcoalSlowTimer = 3.0;
+          }
+        }
+      } else if (tr.type === 'meoto_rock') {
+        for (const r of this.racers) {
+          const d = Math.hypot(r.x - tr.x, r.z - tr.z);
+          if (d < (r.giantTimer > 0 || r.yamakasaTimer > 0 ? 3.6 : tr.radius)) {
+            if (r.giantTimer > 0 || r.yamakasaTimer > 0) {
+              tr.life = 0;
+              if (this.sound && this.sound.rockThud) this.sound.rockThud();
+              break;
+            } else {
+              const wasMoving = Math.abs(r.speed) > 4.0;
+              r.speed = 0;
+              r.vx = -r.vx * 0.4;
+              r.vz = -r.vz * 0.4;
+              const pen = tr.radius - d + 0.2;
+              const nx = (r.x - tr.x) / (d || 1);
+              const nz = (r.z - tr.z) / (d || 1);
+              r.x += nx * pen;
+              r.z += nz * pen;
+              if (this.sound && this.sound.rockThud) this.sound.rockThud();
+              if (wasMoving) {
+                this.emitEvent('crash', {
+                  targetId: r.id,
+                  targetName: r.name,
+                  targetIsPlayer: !r.isAI,
+                  source: 'meoto',
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (tr.life <= 0) {
+        this.scene.remove(tr.mesh);
+        this.activeTraps.splice(i, 1);
+      }
+    }
+  }
+
+  spawnChicken(x, y, z, owner = null) {
+    const chMesh = createChickenMesh();
+    chMesh.position.set(x, y, z);
+    this.scene.add(chMesh);
+    this.activeChickens.push({
+      mesh: chMesh,
+      x, y, z,
+      h: Math.random() * Math.PI * 2,
+      life: 10.0,
+      walkTimer: 0,
+      seed: Math.random() * 10,
+      owner,
+      didHit: false,
+    });
+    if (this.sound && this.sound.cluck) this.sound.cluck();
+  }
+
+  hitRacer(r, source = 'item', attacker = null) {
+    if (r.invincibleTimer > 0 || r.yamakasaTimer > 0 || r.giantTimer > 0) return;
+    r.spinTimer = 1.3;
+    r.speed *= 0.2;
+    if (this.sound && this.sound.hit) this.sound.hit();
+    const hitDetail = {
+      targetId: r.id,
+      targetName: r.name,
+      targetIsPlayer: !r.isAI,
+      source,
+      attackerId: attacker?.id || null,
+      attackerName: attacker?.name || null,
+      attackerIsPlayer: attacker ? !attacker.isAI : false,
+    };
+    this.recordItemHistory({ kind: 'hit', item: source, ...hitDetail });
+    this.emitEvent('item_hit', hitDetail);
   }
 
   updateRanks() {

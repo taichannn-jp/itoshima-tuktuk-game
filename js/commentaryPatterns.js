@@ -21,8 +21,22 @@ export const SPEAKERS = Object.freeze({
 });
 
 export const ITEM_SHORT_NAMES_JA = Object.freeze({
+  egg: 'つまんでごらんの卵',
+  oyster: '糸島牡蠣の殻',
+  salt: 'またいちの塩',
+  bream: '糸島天然真鯛',
+  milk: '糸島物語の牛乳',
+  yamakasa: '前原の山笠',
+  amaou: '糸島あまおう',
+  squid: '玄界灘のイカ',
+  pork: '糸島豚',
+  charcoal: '牡蠣小屋の炭火',
+  meoto: '夫婦岩ブロック',
+  vege: '伊都菜彩の野菜',
   turbo: 'ドリフトターボ',
 });
+
+export const ALL_ITEM_KEYS = Object.freeze(Object.keys(ITEM_SHORT_NAMES_JA));
 
 export const DEFAULT_ID_COOLDOWN_MS = 60000;
 export const DEFAULT_CATEGORY_COOLDOWN_MS = 15000;
@@ -49,6 +63,7 @@ function defPattern({
   excitement = null,
   text,
   slots = null,
+  itemKey = null,
   spotId = null,
   replyId = null,
   replyOnly = false,
@@ -67,6 +82,7 @@ function defPattern({
     excitement: resolvedExcitement,
     text,
     slots: Object.freeze(mergedSlots),
+    itemKey,
     spotId,
     replyId,
     replyOnly,
@@ -315,7 +331,269 @@ export const COMMENTARY_PATTERNS = Object.freeze([
   }),
 
   // --------------------------------------------------------------------------
-  // 3. クラッシュ・スピン・コースアウト・ターボ（10パターン）
+  // 3. アイテム使用・命中・空振り（29パターン）＋ クラッシュ・ターボ
+  // --------------------------------------------------------------------------
+  defPattern({
+    id: 'item_use_egg_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'egg',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '{actor}が「つまんでごらんの卵」を投げたばい！割れてニワトリがコースを歩き回るけん要注意たい！',
+  }),
+  defPattern({
+    id: 'item_use_oyster_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'oyster',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '出たばい！{actor}が「糸島牡蠣の殻」を発射したたい！鋭い殻が路面を滑っていくばい！',
+  }),
+  defPattern({
+    id: 'item_use_salt_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'salt',
+    emotion: 'excited',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'きたばい！{actor}が「またいちの塩」で一気に爆発ダッシュたい！猛スピードで駆け抜けるばい！',
+  }),
+  defPattern({
+    id: 'item_use_salt_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'salt',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '工房とったん仕込みの「またいちの塩」発動ばい！{actor}の青いブースト炎が噴き上がったたい！',
+  }),
+  defPattern({
+    id: 'item_use_bream_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'bream',
+    emotion: 'excited',
+    excitement: 'climax',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '黄金オーラ全開！「糸島天然真鯛」で{actor}が無敵モード突入ばい！近づくと弾き飛ばされるたい！',
+  }),
+  defPattern({
+    id: 'item_use_milk_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'milk',
+    emotion: 'surprised',
+    excitement: 'climax',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'でっかくなったばい！「糸島物語の牛乳」で{actor}が超巨大化たい！前のマシンを踏み潰す勢いばい！',
+  }),
+  defPattern({
+    id: 'item_use_yamakasa_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'yamakasa',
+    emotion: 'excited',
+    excitement: 'climax',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'オイサ！オイサ！「前原の山笠」が降臨したばい！{actor}が神輿で猛烈にごぼう抜きしよるたい！',
+  }),
+  defPattern({
+    id: 'item_use_yamakasa_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'yamakasa',
+    emotion: 'excited',
+    excitement: 'climax',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '祭りだ祭りだーっ！{actor}の「前原の山笠」神輿突進ばい！誰もこの勢いは止められんたい！',
+  }),
+  defPattern({
+    id: 'item_use_amaou_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'amaou',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '{actor}が路面に真っ赤な「糸島あまおう」を置いたばい！甘かばってん踏んだら大スリップたい！',
+  }),
+  defPattern({
+    id: 'item_use_squid_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'squid',
+    emotion: 'surprised',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'うわーっ真っ黒たい！{actor}が「玄界灘のイカ」でイカ墨スプラッシュを浴びせたばい！',
+  }),
+  defPattern({
+    id: 'item_use_pork_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'pork',
+    emotion: 'excited',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'ド迫力たい！{actor}が「糸島豚」の猪突猛進タックルで前のライバルへ突っ込んでいくばい！',
+  }),
+  defPattern({
+    id: 'item_use_charcoal_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'charcoal',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '{actor}が「牡蠣小屋の炭火」を仕掛けたばい！アツアツの火の粉ゾーンに入ると失速するけん注意たい！',
+  }),
+  defPattern({
+    id: 'item_use_meoto_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'meoto',
+    emotion: 'surprised',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'なんとコースの真ん中に「夫婦岩ブロック」出現ばい！{actor}が大胆な通せんぼを置いたたい！',
+  }),
+  defPattern({
+    id: 'item_use_vege_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    itemKey: 'vege',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'シャキッと復活ばい！{actor}が「伊都菜彩の野菜」でフレッシュに回復ダッシュを決めたたい！',
+  }),
+  defPattern({
+    id: 'item_use_generic_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'ここで{actor}が名物「{item}」を使ったばい！レース展開が一気に動きよるたい！',
+  }),
+  defPattern({
+    id: 'item_use_generic_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_use',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '勝負どころで{actor}の「{item}」発動たい！この一手が吉と出るか見ものばい！',
+  }),
+  defPattern({
+    id: 'item_hit_atk_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'excited',
+    excitement: 'climax',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'クリーンヒットばい！{attacker}の「{item}」が{target}にドンピシャ直撃たい！',
+  }),
+  defPattern({
+    id: 'item_hit_atk_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'excited',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'やったばい！「{item}」が見事に命中して{target}がたまらずスピンたい！大チャンス到来ばい！',
+  }),
+  defPattern({
+    id: 'item_hit_atk_03',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'excited',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'よか狙いしとるばい！{attacker}の放った「{item}」で{target}の足が止まったたい！',
+  }),
+  defPattern({
+    id: 'item_hit_atk_04',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'excited',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'バチーンと決まったたい！「{item}」が炸裂して{target}を豪快にはじき飛ばしたばい！',
+  }),
+  defPattern({
+    id: 'item_hit_def_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'surprised',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'うわーっ痛かー！{target}が「{item}」を食らってクルクル大スピンばい！早く立て直したかたい！',
+  }),
+  defPattern({
+    id: 'item_hit_def_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'surprised',
+    excitement: 'high',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'きつかーっ！まさかの「{item}」被弾で{target}が急失速たい！後ろの集団が迫ってきよるばい！',
+  }),
+  defPattern({
+    id: 'item_hit_def_03',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'surprised',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'あーっと{target}、「{item}」の罠に引っかかってしもうたばい！ここは踏ん張りどころたい！',
+  }),
+  defPattern({
+    id: 'item_hit_def_04',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_hit',
+    emotion: 'surprised',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '{place}の近くでアクシデント！「{item}」が直撃して{target}が大きく体勢を崩したばい！',
+  }),
+  defPattern({
+    id: 'item_miss_01',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_miss',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'おっと{actor}の「{item}」は空振りばい！ライバルが紙一重でひらりとかわしていったたい！',
+  }),
+  defPattern({
+    id: 'item_miss_02',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_miss',
+    emotion: 'surprised',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'あちゃー、せっかくの「{item}」が誰にも当たらず流れていったばい！もったいなかー！',
+  }),
+  defPattern({
+    id: 'item_miss_03',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_miss',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: '{actor}が放った「{item}」は不発たい！相手もミラーをしっかり見て警戒しとるばい！',
+  }),
+  defPattern({
+    id: 'item_miss_04',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_miss',
+    emotion: 'neutral',
+    speaker: SPEAKERS.ANNOUNCER,
+    text: 'おーっと「{item}」はコース脇へ外れたばい！ちょっと狙いが逸れてしもうたたいね！',
+  }),
+  defPattern({
+    id: 'item_miss_05',
+    category: PATTERN_CATEGORIES.ITEM,
+    subCategory: 'item_miss',
+    emotion: 'neutral',
+    speaker: SPEAKERS.COMMENTATOR,
+    text: '今の「{item}」は惜しかったばい。もう少し引きつけて撃つと当たりやすかやけんね。',
+  }),
+
+  // --------------------------------------------------------------------------
+  // 4. クラッシュ・スピン・コースアウト・ターボ（10パターン）
   // --------------------------------------------------------------------------
   defPattern({
     id: 'crash_obs_01',
@@ -1337,6 +1615,45 @@ export class PatternCommentaryEngine {
 
       const pool = this.patterns.filter(
         (p) => p.category === PATTERN_CATEGORIES.RANK_CHANGE && p.subCategory === sub
+      );
+      chosen = this._pickFromCandidates(pool, slotValues, nowMs, { enforceCategoryCooldown: false });
+    } else if (type === 'item_use') {
+      const itemKey = rawDetail?.item || null;
+      const dedicated = itemKey
+        ? this.patterns.filter(
+            (p) =>
+              p.category === PATTERN_CATEGORIES.ITEM &&
+              p.subCategory === 'item_use' &&
+              p.itemKey === itemKey
+          )
+        : [];
+      const fallbackPool = this.patterns.filter(
+        (p) =>
+          p.category === PATTERN_CATEGORIES.ITEM &&
+          p.subCategory === 'item_use' &&
+          !p.itemKey
+      );
+      chosen =
+        this._pickFromCandidates(dedicated, slotValues, nowMs, { enforceCategoryCooldown: false }) ||
+        this._pickFromCandidates(fallbackPool, slotValues, nowMs, { enforceCategoryCooldown: false });
+    } else if (type === 'item_hit') {
+      const targetIsPlayer = Boolean(rawDetail?.targetIsPlayer);
+      const prefPrefix = targetIsPlayer ? 'item_hit_def_' : 'item_hit_atk_';
+      const preferred = this.patterns.filter(
+        (p) =>
+          p.category === PATTERN_CATEGORIES.ITEM &&
+          p.subCategory === 'item_hit' &&
+          p.id.startsWith(prefPrefix)
+      );
+      const allHits = this.patterns.filter(
+        (p) => p.category === PATTERN_CATEGORIES.ITEM && p.subCategory === 'item_hit'
+      );
+      chosen =
+        this._pickFromCandidates(preferred, slotValues, nowMs, { enforceCategoryCooldown: false }) ||
+        this._pickFromCandidates(allHits, slotValues, nowMs, { enforceCategoryCooldown: false });
+    } else if (type === 'item_miss') {
+      const pool = this.patterns.filter(
+        (p) => p.category === PATTERN_CATEGORIES.ITEM && p.subCategory === 'item_miss'
       );
       chosen = this._pickFromCandidates(pool, slotValues, nowMs, { enforceCategoryCooldown: false });
     } else if (type === 'mini_turbo') {

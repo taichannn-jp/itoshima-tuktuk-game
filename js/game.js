@@ -50,6 +50,20 @@ async function main() {
     lap: (isFinal) => playLapSound(isFinal),
     cheer: () => chime(),
     thump: (v) => thump(v),
+    itemBox: () => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => setTimeout(() => playTone(f, 0.16, 'sine', 0.16), i * 45)),
+    itemGet: () => playTone(1320, 0.22, 'square', 0.16),
+    throw: () => playTone(540, 0.14, 'sine', 0.18),
+    cluck: () => playTone(660, 0.12, 'sawtooth', 0.14),
+    hit: () => thump(10),
+    star: () => [659, 784, 880, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'triangle', 0.16), i * 85)),
+    giant: () => [130.8, 196, 261.6, 392].forEach((f, i) => setTimeout(() => playTone(f, 0.32, 'sawtooth', 0.16), i * 50)),
+    yamakasa: () => [880, 1046, 1175, 1318, 1568].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'sine', 0.18), i * 60)),
+    amaouSlip: () => playTone(720, 0.28, 'sine', 0.18),
+    squidInk: () => thump(7),
+    porkDash: () => playBoostSound(),
+    charcoalSizzle: () => thump(5),
+    rockThud: () => playTone(95, 0.28, 'sine', 0.26),
+    vegeCrunch: () => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => setTimeout(() => playTone(f, 0.18, 'triangle', 0.16), i * 50)),
   };
 
   function resumeAudio() {
@@ -147,10 +161,27 @@ async function main() {
   const { rig, wF, wL, wR, drv } = freeCarModel;
   scene.add(car);
 
+  // ---------- アイテムアイコン事前生成 ----------
+  const itemIcons = {
+    egg: X.eggIconTex().image.toDataURL(),
+    oyster: X.oysterIconTex().image.toDataURL(),
+    salt: X.saltIconTex().image.toDataURL(),
+    bream: X.seaBreamIconTex().image.toDataURL(),
+    milk: X.milkIconTex().image.toDataURL(),
+    yamakasa: X.yamakasaIconTex().image.toDataURL(),
+    amaou: X.amaouIconTex().image.toDataURL(),
+    squid: X.squidIconTex().image.toDataURL(),
+    pork: X.porkIconTex().image.toDataURL(),
+    charcoal: X.charcoalIconTex().image.toDataURL(),
+    meoto: X.meotoIconTex().image.toDataURL(),
+    vege: X.vegeIconTex().image.toDataURL(),
+  };
+
   // ---------- レースマネージャー & パターン実況 ----------
   const race = new RaceManager(scene, audioProxy, 'maebara');
   const commentary = new CommentaryManager({
     onCommentary: () => renderCommentaryFeed(),
+    onFeedChange: () => renderCommentaryFeed(),
     onStatusChange: () => syncCommentaryUI(),
   });
   race.onRaceEvent = (type, detail) => {
@@ -231,6 +262,7 @@ async function main() {
   const CAM_NAMES = ['追従', 'ハンドル視点', '俯瞰'];
   const CAM_SHORT = ['📷 追従', '📷 ハンドル', '📷 俯瞰'];
   const touchInput = { left: false, right: false, gas: false, brake: false, hb: false };
+  let itemUsePending = false;
   const clearTouchFns = [];
 
   const cycleCam = () => {
@@ -248,6 +280,7 @@ async function main() {
   };
   const clearTouchInputs = () => {
     clearTouchFns.forEach((fn) => fn());
+    itemUsePending = false;
     resetTourDrag();
   };
   const clearAllInputs = () => {
@@ -274,11 +307,14 @@ async function main() {
     const desk = document.querySelector('#start .keys-desktop');
     const mob = document.querySelector('#start .keys-mobile');
     if (ctrlMode === 'tour') {
-      if (desk) desk.innerHTML = '自動アクセル（<kbd>S</kbd>/▼でブレーキ・後退）<br>画面ドラッグ または <kbd>A</kbd><kbd>D</kbd>/◀▶：ハンドル　<kbd>Space</kbd>：ドリフト<br><kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>M</kbd>：音';
-      if (mob) mob.innerHTML = '画面を左右にドラッグ：ハンドル<br>曲がり続けると自動ドリフト（離すとターボ！）<br>自動アクセルで前進　右下 ▼：ブレーキ／後退';
+      if (desk) desk.innerHTML = '自動アクセル（<kbd>S</kbd>/▼でブレーキ・後退）<br>画面ドラッグ または <kbd>A</kbd><kbd>D</kbd>/◀▶：ハンドル　<kbd>Space</kbd>：ドリフト<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰';
+      if (mob) mob.innerHTML = '画面を左右にドラッグ：ハンドル（長めで自動ドリフト）<br>自動アクセルで前進　右下 ▼：ブレーキ／後退<br>左下 ITEM枠タップ：アイテム使用';
     } else {
-      if (desk) desk.innerHTML = '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印キー：運転　<kbd>Space</kbd>：ドリフト（解放でミニターボ）<br><kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>M</kbd>：音';
-      if (mob) mob.innerHTML = '左下 ◀ ▶：ハンドル　右下 ▲：アクセル　▼：ブレーキ<br>DRIFT：ドリフト（長押し解放でミニターボ）<br>右上 📷 / ↩ / 🔊 / 🎙️ / 🎮：各種切替';
+      if (desk) desk.innerHTML = '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印キー：運転　<kbd>Space</kbd>：ドリフト（解放でミニターボ）<br><kbd>Shift</kbd>/<kbd>L</kbd>：アイテム　<kbd>C</kbd>：視点　<kbd>R</kbd>：復帰　<kbd>M</kbd>：音';
+      if (mob) mob.innerHTML = '左下 ◀ ▶：ハンドル　右下 ▲：アクセル　▼：ブレーキ<br>DRIFT：ドリフト　ITEM枠タップ：アイテム使用<br>右上 📷 / ↩ / 🔊 / 🎙️ / 🎮：各種切替';
+    }
+    if ($('item-key')) {
+      $('item-key').innerHTML = isTouchDevice() ? 'タップで使用' : '<kbd>Shift</kbd>/<kbd>L</kbd>';
     }
     const cta = $('btn-start-primary');
     if (cta) {
@@ -370,24 +406,32 @@ async function main() {
     });
   }
 
-  // ---------- 実況 UI 同期 ----------
+  // ---------- 実況 UI 同期（最大2件・一定時間で自動消去） ----------
   function renderCommentaryFeed() {
+    const wrapEl = $('commentary-feed-wrap');
     const linesEl = $('commentary-lines');
     if (!linesEl) return;
     linesEl.innerHTML = '';
-    if (commentary.getMode() === COMMENTARY_MODES.OFF) return;
+    if (commentary.getMode() === COMMENTARY_MODES.OFF || playMode !== 'race') {
+      if (wrapEl) wrapEl.classList.add('comm-empty');
+      return;
+    }
 
-    const visible = commentary.getFeed().slice(-3);
+    const visible = commentary.getVisibleFeed().slice(-2);
+    if (wrapEl) wrapEl.classList.toggle('comm-empty', visible.length === 0);
     const total = visible.length;
     visible.forEach((entry, idx) => {
-      const age = Math.min(2, total - 1 - idx);
+      const age = Math.min(1, total - 1 - idx);
       const div = document.createElement('div');
       div.className = `comm-line age-${age} ex-${entry.excitement || 'normal'}`;
+      const inner = document.createElement('div');
+      inner.className = 'comm-text';
       const tag = document.createElement('span');
       tag.className = `comm-tag ${entry.speaker === SPEAKERS.COMMENTATOR ? 'commentator' : ''}`;
       tag.textContent = entry.speaker === SPEAKERS.COMMENTATOR ? '👓解説' : '🎙️実況';
-      div.appendChild(tag);
-      div.appendChild(document.createTextNode(entry.text));
+      inner.appendChild(tag);
+      inner.appendChild(document.createTextNode(entry.text));
+      div.appendChild(inner);
       linesEl.appendChild(div);
     });
   }
@@ -563,6 +607,11 @@ async function main() {
   bindTap($('btn-respawn'), () => respawn(false), true);
   bindTap($('btn-mute'), toggleMute, true);
   bindTap($('btn-mode'), () => applyCtrlMode(ctrlMode === 'tour' ? 'button' : 'tour'), true);
+  bindTap($('item-slot'), () => {
+    if (S.started && playMode === 'race' && race.state === 'RACING') {
+      itemUsePending = true;
+    }
+  }, true);
   bindTap($('btn-comm'), () => {
     commentary.cycleMode({ fromUserGesture: true });
     syncCommentaryUI();
@@ -668,6 +717,9 @@ async function main() {
     if (e.code === 'KeyR') respawn(false);
     if (e.code === 'KeyM') toggleMute();
     if (e.code === 'KeyF') $('perf').style.display = $('perf').style.display === 'none' ? 'block' : 'none';
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') {
+      if (playMode === 'race' && race.state === 'RACING') itemUsePending = true;
+    }
     if (e.code === 'Enter' && S.finished) {
       if (playMode === 'race') startRace(selectedCourseId);
       else restartFreeDrive();
@@ -831,7 +883,8 @@ async function main() {
     }
 
     const hb = (keys.Space || (ctrlMode === 'button' && touchInput.hb) || (ctrlMode === 'tour' && tourInput.drift)) ? 1 : 0;
-    return { thr, brk, str, hb };
+    const useItem = Boolean(keys.ShiftLeft || keys.ShiftRight || keys.KeyL || itemUsePending);
+    return { thr, brk, str, hb, useItem };
   }
 
   // ---------- フリードライブ：スタンプ収集＆クリア ----------
@@ -1057,12 +1110,18 @@ async function main() {
       return;
     }
 
+    const isPortrait = innerHeight > innerWidth;
     camH += angDiff(camH, active.h) * (1 - Math.exp(-dt * (S.camMode === 1 ? 14 : 3.5)));
     const cfx = Math.sin(camH), cfz = Math.cos(camH);
-    let desired = new THREE.Vector3(), look = new THREE.Vector3(), fov = 62 + Math.min(sp, 32) * 0.5;
+    const baseFov = isPortrait ? 76 : 62;
+    let desired = new THREE.Vector3(), look = new THREE.Vector3(), fov = baseFov + Math.min(sp, 32) * (isPortrait ? 0.4 : 0.5);
     if (S.camMode === 0) {
-      desired.set(active.x - cfx * 8.8, active.y + 3.6 + sp * 0.02, active.z - cfz * 8.8);
-      look.set(active.x + fx * 4, active.y + 1.4, active.z + fz * 4);
+      const dist = isPortrait ? 11.4 : 8.8;
+      const height = isPortrait ? 5.5 : 3.6;
+      const lookAhead = isPortrait ? 13.0 : 4.0;
+      const lookY = isPortrait ? 1.1 : 1.4;
+      desired.set(active.x - cfx * dist, active.y + height + sp * 0.02, active.z - cfz * dist);
+      look.set(active.x + fx * lookAhead, active.y + lookY, active.z + fz * lookAhead);
     } else if (S.camMode === 1) {
       desired.set(active.x + fx * 0.15, active.y + 1.55, active.z + fz * 0.15);
       look.set(active.x + fx * 14, active.y + 1.3 + Math.sin(active.pitch) * -6, active.z + fz * 14);
@@ -1120,7 +1179,42 @@ async function main() {
       $('wrong-way').style.display = race.isWrongWay ? 'block' : 'none';
       $('offcourse-overlay').style.opacity = (p.isOffCourse && Math.abs(p.speed) > 2.0) ? '1' : '0';
 
-      // ミニマップ（コース線＋全6台）
+      // アイテムスロット同期
+      const slot = $('item-slot');
+      const icon = $('item-icon');
+      const emptyLabel = $('item-empty-label');
+      if (slot && icon) {
+        if (p.itemRolling) {
+          slot.classList.add('rolling');
+          slot.classList.remove('has-item');
+          icon.style.display = 'block';
+          if (emptyLabel) emptyLabel.style.display = 'none';
+          if (p.itemRollDisplay && itemIcons[p.itemRollDisplay]) icon.src = itemIcons[p.itemRollDisplay];
+        } else if (p.item) {
+          slot.classList.remove('rolling');
+          slot.classList.add('has-item');
+          icon.style.display = 'block';
+          if (emptyLabel) emptyLabel.style.display = 'none';
+          if (itemIcons[p.item]) icon.src = itemIcons[p.item];
+        } else {
+          slot.classList.remove('rolling', 'has-item');
+          icon.style.display = 'none';
+          if (emptyLabel) emptyLabel.style.display = '';
+        }
+      }
+
+      // イカ墨スクリーンエフェクト同期
+      const inkEl = $('ink-overlay');
+      if (inkEl) {
+        if (race.playerInkTimer > 0) {
+          inkEl.style.display = 'block';
+          inkEl.style.opacity = Math.min(1.0, race.playerInkTimer / 1.5).toFixed(2);
+        } else {
+          inkEl.style.display = 'none';
+        }
+      }
+
+      // ミニマップ（コース線＋アイテムボックス＋全6台）
       mm.drawImage(mmBg, 0, 0);
       if (race.circuitSamples && race.circuitSamples.length > 0) {
         mm.strokeStyle = '#ffffff'; mm.lineWidth = 7; mm.lineCap = 'round'; mm.lineJoin = 'round';
@@ -1133,6 +1227,14 @@ async function main() {
         mm.strokeStyle = '#22242a'; mm.lineWidth = 4.2; mm.stroke();
         const s0 = race.circuitSamples[0], [sx, sy] = mp(s0.x, s0.z);
         mm.fillStyle = '#fffa65'; mm.fillRect(sx - 3, sy - 3, 6, 6);
+      }
+      if (world.itemBoxes) {
+        mm.fillStyle = '#fffa65';
+        for (const b of world.itemBoxes) {
+          if (!b.active) continue;
+          const [bx, by] = mp(b.x, b.z);
+          mm.fillRect(bx - 1.5, by - 1.5, 3, 3);
+        }
       }
       for (const r of race.racers) {
         const [px, py] = mp(r.x, r.z);
@@ -1251,9 +1353,10 @@ async function main() {
           for (let i = 0; i < sub; i++) {
             const inp = gatherControlInput(race.player.speed, dt / sub);
             race.update(dt / sub, inp, world);
+            itemUsePending = false;
           }
         }
-        commentary.update(dt, race);
+        commentary.update(Math.min(rawDt, 0.25), race);
         const p = race.player;
         if (p.drift && p.grounded) {
           const col = p.miniTurboLevel === 2 ? [1.0, 0.35, 0.65] : [0.3, 0.75, 1.0];
