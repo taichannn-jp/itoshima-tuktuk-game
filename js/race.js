@@ -578,6 +578,9 @@ export class RaceManager {
 
   _updateOnlineGuest(dt, playerInput, world, countdownDt) {
     if (this.state === 'COUNTDOWN') {
+      if (this.player) {
+        this.player.inputThr = (playerInput && playerInput.thr > 0) ? 1 : 0;
+      }
       this.countdownTimer = Math.max(0, this.countdownTimer - countdownDt);
       this.syncGateLights(world, this.countdownTimer);
       for (const r of this.racers) this.updateRacerVisuals(r, dt);
@@ -586,6 +589,11 @@ export class RaceManager {
 
     if (this.state === 'RACING' || this.state === 'FINISHED') {
       this.raceTime += dt;
+      if (this.state === 'RACING') {
+        for (const r of this.racers) {
+          if (!r.finished) r.currentLapTime += dt;
+        }
+      }
       const p = this.player;
       if (p) {
         if (this.state === 'FINISHED' || p.finished || p.yamakasaTimer > 0) {
@@ -692,6 +700,12 @@ export class RaceManager {
       if (rocketStart) {
         this.player.boostTimer = 1.6;
         if (this.sound && this.sound.boost) this.sound.boost();
+      }
+      for (const r of this.racers) {
+        if (r.isAI) {
+          // Botも全車公平にスタートダッシュ（1.40〜1.80秒、基準1.6秒の自然なばらつき）
+          r.boostTimer = +(1.4 + Math.random() * 0.4).toFixed(2);
+        }
       }
       if (this.onlineMode === 'host') {
         for (const r of this.racers) {
@@ -944,6 +958,9 @@ export class RaceManager {
     const hasImmunity = (r.porkTimer > 0 || r.boostTimer > 0 || r.giantTimer > 0 || r.invincibleTimer > 0 || r.yamakasaTimer > 0);
     if (r.isOffCourse && !hasImmunity) targetSpeed *= G.OFFCOURSE_SPEED_RATIO;
     if (inSlipstream) targetSpeed *= 1.05;
+    if (r.boostTimer > 0 || r.porkTimer > 0) {
+      targetSpeed = Math.max(targetSpeed, r.porkTimer > 0 ? 41.0 : 39.0);
+    }
     if (r.aiSquidBlindTimer > 0) {
       r.aiSquidBlindTimer -= dt;
       targetSpeed *= 0.82;
@@ -1626,8 +1643,8 @@ export class RaceManager {
       this._notifyEffectApply(r, { yamakasaTimer: 6.0, invincibleTimer: 6.0, source: 'yamakasa' });
     } else if (it === 'amaou') {
       const amaouMesh = createAmaouMesh();
-      const bx = isBackwards ? (r.x - fx * 2.8) : (r.x + fx * 3.6);
-      const bz = isBackwards ? (r.z - fz * 2.8) : (r.z + fz * 3.6);
+      const bx = r.x - fx * 2.8;
+      const bz = r.z - fz * 2.8;
       const by = groundH(bx, bz) + 0.35;
       amaouMesh.position.set(bx, by, bz);
       this.scene.add(amaouMesh);
@@ -1676,8 +1693,8 @@ export class RaceManager {
       this._sfx('charcoalSizzle');
     } else if (it === 'meoto') {
       const meotoMesh = createMiniMeotoMesh();
-      const mx = isBackwards ? (r.x - fx * 3.5) : (r.x + fx * 4.5);
-      const mz = isBackwards ? (r.z - fz * 3.5) : (r.z + fz * 4.5);
+      const mx = r.x - fx * 3.5;
+      const mz = r.z - fz * 3.5;
       const my = groundH(mx, mz);
       meotoMesh.position.set(mx, my, mz);
       meotoMesh.rotation.y = r.h + Math.PI / 2;
@@ -2059,6 +2076,7 @@ export class RaceManager {
         dr: r.drift ? 1 : 0,
         mt: r.miniTurboLevel || 0,
         lap: r.lap,
+        clt: +r.currentLapTime.toFixed(2),
         rnk: r.rank,
         fin: r.finished ? 1 : 0,
         ft: +r.finishTime.toFixed(2),
@@ -2121,7 +2139,17 @@ export class RaceManager {
         const r = this.racers[idx];
         if (!r || !sr) return;
         r.isAI = Boolean(sr.ai);
-        r.lap = sr.lap;
+        if (sr.lap > r.lap) {
+          r.currentLapTime = typeof sr.clt === 'number' ? sr.clt : 0;
+          r.lap = sr.lap;
+        } else if (sr.lap === r.lap) {
+          if (typeof sr.clt === 'number') {
+            r.currentLapTime = Math.max(r.currentLapTime, sr.clt);
+          }
+        } else {
+          r.lap = sr.lap;
+          r.currentLapTime = typeof sr.clt === 'number' ? sr.clt : 0;
+        }
         r.rank = sr.rnk;
         r.finished = Boolean(sr.fin);
         r.finishTime = sr.ft || 0;

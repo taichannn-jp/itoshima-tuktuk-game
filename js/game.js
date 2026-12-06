@@ -2176,7 +2176,7 @@ async function main() {
         else { cmsg.textContent = 'GO!'; cmsg.className = 'cd-go'; }
       } else if (race.state === 'RACING' && race.raceTime < 1.2) {
         cmsg.textContent = 'GO!'; cmsg.className = 'cd-go';
-      } else if (p.lap === race.totalLaps - 1 && p.currentLapTime < 2.5 && race.totalLaps > 1) {
+      } else if (race.state === 'RACING' && !p.finished && p.lap === race.totalLaps - 1 && p.currentLapTime < 2.5 && race.totalLaps > 1) {
         cmsg.textContent = 'FINAL LAP!'; cmsg.className = 'cd-1';
       } else {
         cmsg.textContent = ''; cmsg.className = '';
