@@ -795,15 +795,17 @@ export class RaceManager {
     const str = clamp(Number(input.str) || 0, -1, 1);
     const hb = input.hb ? 1 : 0;
 
-    if (hb && Math.abs(r.speed) > 9 && Math.abs(str) > 0.15) {
+    const driftSpeed = Math.max(Math.abs(r.speed), Math.hypot(r.vx, r.vz));
+    const minDriftSpd = r.drift ? 5.5 : 8.0;
+    if (hb && driftSpeed > minDriftSpd && Math.abs(str) > 0.15) {
       if (!r.drift) {
         r.drift = 1;
         r.driftDir = Math.sign(str);
         r.driftTime = 0;
       }
       r.driftTime += dt;
-      if (r.driftTime > 1.9) r.miniTurboLevel = 2;
-      else if (r.driftTime > 0.9) r.miniTurboLevel = 1;
+      if (r.driftTime > 1.65) r.miniTurboLevel = 2;
+      else if (r.driftTime > 0.75) r.miniTurboLevel = 1;
     } else {
       if (r.drift && r.miniTurboLevel > 0) {
         const dur = r.miniTurboLevel === 2 ? 1.8 : 1.0;
@@ -1111,14 +1113,14 @@ export class RaceManager {
     const sl = (groundH(r.x + fx * 1.6, r.z + fz * 1.6) - groundH(r.x - fx * 1.6, r.z - fz * 1.6)) / 3.2;
     vf -= clamp(sl, -1, 1) * 9.8 * 0.7 * dt;
 
-    if (hb) vf *= Math.exp(-0.85 * dt);
-    const grip = hb ? 1.7 : (6.5 + (rough ? -1.5 : 0));
+    if (hb) vf *= Math.exp(-0.22 * dt);
+    const grip = hb ? 2.2 : (6.5 + (rough ? -1.5 : 0));
     vl *= Math.exp(-grip * dt);
 
     r.steer += (str - r.steer) * Math.min(1, dt * (str ? 6.5 : 9.0));
     const delta = r.steer * 0.5 / (1 + vf * vf * 0.012);
     let yaw = -vf * Math.tan(delta) / 1.9;
-    if (hb && Math.abs(vf) > 4) yaw *= 1.42;
+    if (hb && Math.abs(vf) > 4) yaw *= 1.28;
     r.h += yaw * dt;
 
     if (r.spinTimer > 0) {

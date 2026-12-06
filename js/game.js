@@ -240,9 +240,9 @@ async function main() {
     maxAnchorOffsetPx: 105,
     deadzonePx: 6,
     steerExponent: 1.1,
-    driftSteerThresh: 0.55,
-    driftHoldSec: 0.42,
-    driftEndThresh: 0.25,
+    driftSteerThresh: 0.45,
+    driftHoldSec: 0.24,
+    driftEndThresh: 0.15,
     driftMinSpeed: 4.0,
   };
   let savedMode = null;
@@ -259,7 +259,8 @@ async function main() {
   const S = {
     x: START.x, z: START.z, y: 0, vy: 0, h: START.heading, vx: 0, vz: 0,
     steer: 0, pitch: 0, roll: 0, spin: 0, speed: 0, shake: 0,
-    camMode: 0, started: false, finished: false, time: 0, stamps: 0, drift: 0, mute: false,
+    camMode: 0, started: false, finished: false, time: 0, stamps: 0, drift: 0,
+    driftActive: 0, driftTime: 0, miniTurboLevel: 0, boostTimer: 0, mute: false,
     ctrlMode, playMode,
   };
   S.y = groundH(S.x, S.z);
@@ -267,6 +268,49 @@ async function main() {
   let camH = S.h;
   const keys = {};
   const tourInput = { active: false, touchId: null, mouse: false, anchorX: 0, steer: 0, drift: false, driftDir: 0, holdTime: 0 };
+  const camOrbit = {
+    active: false,
+    touchId: null,
+    mouse: false,
+    lastX: 0,
+    lastY: 0,
+    yawOffset: 0,
+    pitchOffset: 0,
+    returnDur: 0.8,
+    returnTimer: 0,
+    returnFromYaw: 0,
+    returnFromPitch: 0,
+  };
+
+  const resetCamOrbit = () => {
+    camOrbit.active = false;
+    camOrbit.touchId = null;
+    camOrbit.mouse = false;
+    camOrbit.yawOffset = 0;
+    camOrbit.pitchOffset = 0;
+    camOrbit.returnTimer = 0;
+    camOrbit.returnFromYaw = 0;
+    camOrbit.returnFromPitch = 0;
+    const pad = $('cam-pad');
+    const knob = $('cam-pad-knob');
+    if (pad) pad.classList.remove('active');
+    if (knob) knob.style.transform = '';
+  };
+
+  const releaseCamOrbit = () => {
+    if (!camOrbit.active && camOrbit.touchId === null && !camOrbit.mouse) return;
+    camOrbit.active = false;
+    camOrbit.touchId = null;
+    camOrbit.mouse = false;
+    camOrbit.yawOffset = Math.atan2(Math.sin(camOrbit.yawOffset), Math.cos(camOrbit.yawOffset));
+    camOrbit.returnFromYaw = camOrbit.yawOffset;
+    camOrbit.returnFromPitch = camOrbit.pitchOffset;
+    camOrbit.returnTimer = (Math.abs(camOrbit.yawOffset) > 0.001 || Math.abs(camOrbit.pitchOffset) > 0.001) ? camOrbit.returnDur : 0;
+    const pad = $('cam-pad');
+    const knob = $('cam-pad-knob');
+    if (pad) pad.classList.remove('active');
+    if (knob) knob.style.transform = '';
+  };
 
   const resetTourDrag = () => {
     tourInput.active = false;
@@ -283,6 +327,7 @@ async function main() {
       race.respawnPlayer();
       camH = race.player.h;
       resetTourDrag();
+      resetCamOrbit();
       return;
     }
     if (toStart) {
@@ -301,8 +346,11 @@ async function main() {
       if (Math.abs(angDiff(h, S.h)) > Math.PI / 2) h += Math.PI;
       S.x = s.x; S.z = s.z; S.h = h;
     }
-    S.vx = S.vz = 0; S.steer = 0; S.vy = 0; S.y = groundH(S.x, S.z); camH = S.h;
+    S.vx = S.vz = 0; S.steer = 0; S.vy = 0; S.speed = 0; S.drift = 0;
+    S.driftActive = 0; S.driftTime = 0; S.miniTurboLevel = 0; S.boostTimer = 0;
+    S.y = groundH(S.x, S.z); camH = S.h;
     resetTourDrag();
+    resetCamOrbit();
   };
   respawn(true);
 
@@ -358,6 +406,7 @@ async function main() {
     clearTouchFns.forEach((fn) => fn());
     itemUsePending = false;
     resetTourDrag();
+    releaseCamOrbit();
   };
   const clearAllInputs = () => {
     for (const k in keys) keys[k] = false;
@@ -800,6 +849,7 @@ async function main() {
       bindTap($('btn-online-leave-res'), () => leaveOnlineToTitle(), true);
     }
     $('clear').style.display = 'flex';
+    syncCamPadUI();
   }
 
   function beginOnlineRaceRun(courseId, slots, mySlot, mode, countdownTimer = 3.8) {
@@ -835,6 +885,7 @@ async function main() {
     renderCommentaryFeed();
     syncCommentaryUI();
     updateHud();
+    syncCamPadUI();
 
     online.startSyncLoop(() => {
       if (online.role === 'host') return race.buildHostSyncSnapshot(world);
@@ -1008,6 +1059,7 @@ async function main() {
     } catch {}
     $('online-screen').style.display = 'flex';
     syncCommentaryUI();
+    syncCamPadUI();
   }
 
   function leaveOnlineToTitle() {
@@ -1103,6 +1155,7 @@ async function main() {
     renderCourseCards();
     selectCourse(selectedCourseId);
     syncCommentaryUI();
+    syncCamPadUI();
   }
 
   function backToTitle() {
@@ -1126,6 +1179,7 @@ async function main() {
     $('start').style.display = 'flex';
     startAttractMode();
     updateControlTexts();
+    syncCamPadUI();
   }
 
   function finishOpeningToCountdown() {
@@ -1139,6 +1193,7 @@ async function main() {
     camera.fov = pose.fov;
     camera.updateProjectionMatrix();
     updateHud();
+    syncCamPadUI();
   }
 
   function skipOpening() {
@@ -1176,6 +1231,7 @@ async function main() {
     commentary.startRace(race, { fromUserGesture: true });
     renderCommentaryFeed();
     syncCommentaryUI();
+    syncCamPadUI();
   }
 
   function startFreeDrive() {
@@ -1203,6 +1259,7 @@ async function main() {
     $('hud').style.display = 'block';
     initAudio();
     syncCommentaryUI();
+    syncCamPadUI();
   }
 
   // ---------- ボタンバインド ----------
@@ -1313,18 +1370,137 @@ async function main() {
   applyCtrlMode(ctrlMode, false);
   syncCommentaryUI();
 
+  // 視点ドラッグパッド操作（マルチタッチ・マウス両対応、tour操舵と独立）
+  function isCamPadPlayable() {
+    if (screenState !== 'playing' || !S.started || S.finished) return false;
+    if (playMode === 'race') return race.state === 'COUNTDOWN' || race.state === 'RACING';
+    return true;
+  }
+
+  function syncCamPadUI() {
+    const playable = isCamPadPlayable();
+    document.body.classList.toggle('play-active', playable);
+    if (!playable && (camOrbit.active || camOrbit.yawOffset !== 0 || camOrbit.pitchOffset !== 0 || camOrbit.returnTimer > 0)) {
+      resetCamOrbit();
+    }
+  }
+
+  function updateCamPadKnob(clientX, clientY) {
+    const pad = $('cam-pad');
+    const knob = $('cam-pad-knob');
+    if (!pad || !knob) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let kx = clientX - cx;
+    let ky = clientY - cy;
+    const kr = Math.hypot(kx, ky);
+    if (kr > 12) {
+      kx = (kx / kr) * 12;
+      ky = (ky / kr) * 12;
+    }
+    knob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
+  }
+
+  function applyCamOrbitDelta(dx, dy) {
+    camOrbit.yawOffset -= dx * 0.014;
+    camOrbit.pitchOffset = clamp(camOrbit.pitchOffset + dy * 0.008, -0.35, 0.72);
+  }
+
+  const camPadEl = $('cam-pad');
+  if (camPadEl) {
+    camPadEl.addEventListener('touchstart', (e) => {
+      if (!isCamPadPlayable() || settingsOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      resumeAudio();
+      if (camOrbit.touchId === null) {
+        for (const t of e.changedTouches) {
+          if (t.identifier === tourInput.touchId) continue;
+          camOrbit.touchId = t.identifier;
+          camOrbit.active = true;
+          camOrbit.mouse = false;
+          camOrbit.returnTimer = 0;
+          camOrbit.lastX = t.clientX;
+          camOrbit.lastY = t.clientY;
+          camPadEl.classList.add('active');
+          updateCamPadKnob(t.clientX, t.clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+    camPadEl.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+    }, { passive: false });
+    camPadEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !isCamPadPlayable() || settingsOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      resumeAudio();
+      camOrbit.mouse = true;
+      camOrbit.touchId = null;
+      camOrbit.active = true;
+      camOrbit.returnTimer = 0;
+      camOrbit.lastX = e.clientX;
+      camOrbit.lastY = e.clientY;
+      camPadEl.classList.add('active');
+      updateCamPadKnob(e.clientX, e.clientY);
+    });
+    camPadEl.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  addEventListener('touchmove', (e) => {
+    if (!isCamPadPlayable() || settingsOpen || camOrbit.touchId === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === camOrbit.touchId) {
+        const dx = t.clientX - camOrbit.lastX;
+        const dy = t.clientY - camOrbit.lastY;
+        camOrbit.lastX = t.clientX;
+        camOrbit.lastY = t.clientY;
+        applyCamOrbitDelta(dx, dy);
+        updateCamPadKnob(t.clientX, t.clientY);
+        break;
+      }
+    }
+  }, { passive: false });
+  const endCamTouch = (e) => {
+    if (camOrbit.touchId === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === camOrbit.touchId) {
+        releaseCamOrbit();
+        break;
+      }
+    }
+  };
+  addEventListener('touchend', endCamTouch, { passive: false });
+  addEventListener('touchcancel', endCamTouch, { passive: false });
+  addEventListener('mousemove', (e) => {
+    if (!camOrbit.mouse || !camOrbit.active || !isCamPadPlayable() || settingsOpen) return;
+    const dx = e.clientX - camOrbit.lastX;
+    const dy = e.clientY - camOrbit.lastY;
+    camOrbit.lastX = e.clientX;
+    camOrbit.lastY = e.clientY;
+    applyCamOrbitDelta(dx, dy);
+    updateCamPadKnob(e.clientX, e.clientY);
+  });
+  addEventListener('mouseup', () => { if (camOrbit.mouse) releaseCamOrbit(); });
+
   // ドラッグ操作（フリードライブ・レース共通）
   renderer.domElement.addEventListener('touchstart', (e) => {
     if (!S.started || settingsOpen || ctrlMode !== 'tour') return;
     if (playMode === 'race' && race.state === 'OPENING') return;
+    if (e.target && e.target.closest && e.target.closest('#cam-pad')) return;
     e.preventDefault();
     resumeAudio();
     if (tourInput.touchId === null && e.changedTouches.length > 0) {
-      const t = e.changedTouches[0];
-      tourInput.touchId = t.identifier;
-      tourInput.active = true;
-      tourInput.anchorX = t.clientX;
-      tourInput.steer = 0;
+      for (const t of e.changedTouches) {
+        if (t.identifier === camOrbit.touchId) continue;
+        tourInput.touchId = t.identifier;
+        tourInput.active = true;
+        tourInput.anchorX = t.clientX;
+        tourInput.steer = 0;
+        break;
+      }
     }
   }, { passive: false });
   addEventListener('touchmove', (e) => {
@@ -1616,6 +1792,7 @@ async function main() {
       if ($('st' + i)) $('st' + i).classList.remove('got');
     });
     $('clear').style.display = 'none';
+    syncCamPadUI();
   }
 
   // ---------- レース結果画面 ----------
@@ -1669,30 +1846,61 @@ async function main() {
     bindTap($('btn-race-retry'), () => startRace(selectedCourseId), true);
     bindTap($('btn-race-courses'), () => openCourseSelect(), true);
     $('clear').style.display = 'flex';
+    syncCamPadUI();
   }
 
   // ---------- フリードライブ物理 ----------
   function physics(dt) {
-    const { thr, brk, str, hb } = gatherControlInput(S.speed, dt);
+    if (S.boostTimer > 0) S.boostTimer = Math.max(0, S.boostTimer - dt);
+    const groundSpd = Math.max(Math.abs(S.speed), Math.hypot(S.vx, S.vz));
+    const { thr, brk, str, hb } = gatherControlInput(groundSpd, dt);
+
+    const minDriftSpd = S.driftActive ? 5.5 : 8.0;
+    if (hb && groundSpd > minDriftSpd && Math.abs(str) > 0.15) {
+      if (!S.driftActive) {
+        S.driftActive = 1;
+        S.driftTime = 0;
+      }
+      S.driftTime += dt;
+      if (S.driftTime > 1.65) S.miniTurboLevel = 2;
+      else if (S.driftTime > 0.75) S.miniTurboLevel = 1;
+    } else {
+      if (S.driftActive && S.miniTurboLevel > 0) {
+        const dur = S.miniTurboLevel === 2 ? 1.8 : 1.0;
+        S.boostTimer = Math.max(S.boostTimer, dur);
+        playBoostSound();
+      }
+      S.driftActive = 0;
+      S.driftTime = 0;
+      S.miniTurboLevel = 0;
+    }
+
     const fx = Math.sin(S.h), fz = Math.cos(S.h), rx = -Math.cos(S.h), rz = Math.sin(S.h);
     let vf = S.vx * fx + S.vz * fz, vl = S.vx * rx + S.vz * rz;
     const nr = nearestRoad(S.x, S.z), onRoad = nr && nr.d < nr.s.w / 2 + 1.2, ld = landD(S.x, S.z);
-    const surf = onRoad ? 1 : (ld < 12 ? 0.62 : 0.55), rough = onRoad ? 0 : 1;
-    const maxV = 27 * surf;
-    if (thr) { if (vf < -0.5) vf += 22 * dt; else if (vf < maxV) vf += 11.5 * (1 - Math.max(0, vf) / maxV) * dt + 1.2 * dt; }
+    const isBoosting = S.boostTimer > 0;
+    const surf = isBoosting ? 1 : (onRoad ? 1 : (ld < 12 ? 0.62 : 0.55));
+    const rough = (!isBoosting && !onRoad) ? 1 : 0;
+    const maxV = isBoosting ? 39 : 27 * surf;
+    if (isBoosting && vf < maxV) {
+      vf += 22 * dt;
+    } else if (thr) {
+      if (vf < -0.5) vf += 22 * dt;
+      else if (vf < maxV) vf += 11.5 * (1 - Math.max(0, vf) / maxV) * dt + 1.2 * dt;
+    }
     if (brk) { if (vf > 0.4) vf = Math.max(0, vf - 24 * dt); else if (vf > -7) vf -= 6 * dt; }
     vf -= vf * (0.05 + rough * 0.55) * dt + vf * Math.abs(vf) * 0.0013 * dt;
-    if (!thr && !brk && Math.abs(vf) < 0.4) vf *= Math.max(0, 1 - 6 * dt);
-    if (vf > maxV) vf -= (vf - maxV) * 1.2 * dt;
+    if (!thr && !brk && !isBoosting && Math.abs(vf) < 0.4) vf *= Math.max(0, 1 - 6 * dt);
+    if (vf > maxV) vf -= (vf - maxV) * 1.4 * dt;
     const sl = (groundH(S.x + fx * 1.6, S.z + fz * 1.6) - groundH(S.x - fx * 1.6, S.z - fz * 1.6)) / 3.2;
     vf -= clamp(sl, -1, 1) * 9.8 * 0.8 * dt;
-    if (hb) vf *= Math.exp(-0.9 * dt);
-    const grip = hb ? 1.7 : (6.5 + (rough ? -1.5 : 0));
+    if (hb) vf *= Math.exp(-0.22 * dt);
+    const grip = hb ? 2.2 : (6.5 + (rough ? -1.5 : 0));
     vl *= Math.exp(-grip * dt);
     S.steer += (str - S.steer) * Math.min(1, dt * (str ? 6 : 9));
     const delta = S.steer * 0.5 / (1 + vf * vf * 0.012);
     let yaw = -vf * Math.tan(delta) / 1.9;
-    if (hb && Math.abs(vf) > 4) yaw *= 1.45;
+    if (hb && Math.abs(vf) > 4) yaw *= 1.28;
     S.h += yaw * dt;
     const fx2 = Math.sin(S.h), fz2 = Math.cos(S.h), rx2 = -Math.cos(S.h), rz2 = Math.sin(S.h);
     let vx = fx * vf + rx * vl, vz = fz * vf + rz * vl;
@@ -1738,14 +1946,17 @@ async function main() {
     S.spin += S.speed * dt / 0.34;
     S.shake = Math.max(0, S.shake - dt * 1.8);
     S.throttle = thr;
-    if ((S.drift > 3.2 || (hb && Math.abs(S.speed) > 6)) && S.grounded) {
+    if ((S.driftActive || S.drift > 3.2 || (hb && Math.abs(S.speed) > 6)) && S.grounded) {
+      const smokeCol = S.miniTurboLevel === 2 ? [1.0, 0.35, 0.65] : (S.miniTurboLevel === 1 ? [0.3, 0.75, 1.0] : [0.85, 0.85, 0.85]);
       for (let k = 0; k < 2; k++) {
         puff(
           S.x - fx2 * 1.0 + (Math.random() - 0.5) * 1.6, S.y + 0.2, S.z - fz2 * 1.0 + (Math.random() - 0.5) * 1.6,
           -vx * 0.1 + (Math.random() - 0.5), 0.6, -vz * 0.1 + (Math.random() - 0.5),
-          [0.85, 0.85, 0.85], 1.4, 1.1
+          smokeCol, 1.4, 1.0
         );
       }
+    } else if (isBoosting && S.grounded) {
+      puff(S.x - fx2 * 1.3, S.y + 0.35, S.z - fz2 * 1.3, -vx * 0.15, 0.6, -vz * 0.15, [0.3, 0.8, 1.0], 1.5, 0.8);
     } else if (!onRoad && Math.abs(S.speed) > 5 && S.grounded && Math.random() < 0.6) {
       puff(S.x - fx2 * 1.2, S.y + 0.2, S.z - fz2 * 1.2, Math.random() - 0.5, 0.8, Math.random() - 0.5, [0.7, 0.58, 0.42], 1.0, 0.9);
     }
@@ -1779,7 +1990,10 @@ async function main() {
   function getChaseCameraPose(active, isPortrait) {
     const sp = Math.abs(active.speed || 0);
     const fx = Math.sin(active.h), fz = Math.cos(active.h);
-    const cfx = Math.sin(camH), cfz = Math.cos(camH);
+    const orbitYaw = camOrbit.yawOffset;
+    const orbitPitch = camOrbit.pitchOffset;
+    const orbitH = camH + orbitYaw;
+    const cfx = Math.sin(orbitH), cfz = Math.cos(orbitH);
     const baseFov = isPortrait ? 76 : 62;
     let fov = baseFov + Math.min(sp, 32) * (isPortrait ? 0.4 : 0.5);
     const desired = new THREE.Vector3();
@@ -1789,14 +2003,29 @@ async function main() {
       const height = isPortrait ? 5.5 : 3.6;
       const lookAhead = isPortrait ? 13.0 : 4.0;
       const lookY = isPortrait ? 1.1 : 1.4;
-      desired.set(active.x - cfx * dist, active.y + height + sp * 0.02, active.z - cfz * dist);
-      look.set(active.x + fx * lookAhead, active.y + lookY, active.z + fz * lookAhead);
+      const basePitch = Math.atan2(height, dist);
+      const radius = Math.hypot(dist, height);
+      const effPitch = clamp(basePitch + orbitPitch, 0.08, 1.28);
+      const hDist = Math.cos(effPitch) * radius;
+      const vHeight = Math.sin(effPitch) * radius;
+      const orbitBlend = Math.min(1, Math.hypot(orbitYaw, orbitPitch) / 0.35);
+      const effLookAhead = lerp(lookAhead, 0, orbitBlend);
+      const effLookY = lerp(lookY, 1.3, orbitBlend);
+      desired.set(active.x - cfx * hDist, active.y + vHeight + sp * 0.02, active.z - cfz * hDist);
+      look.set(active.x + fx * effLookAhead, active.y + effLookY, active.z + fz * effLookAhead);
     } else if (S.camMode === 1) {
+      const lookH = active.h + orbitYaw;
+      const lfx = Math.sin(lookH), lfz = Math.cos(lookH);
       desired.set(active.x + fx * 0.15, active.y + 1.55, active.z + fz * 0.15);
-      look.set(active.x + fx * 14, active.y + 1.3 + Math.sin(active.pitch || 0) * -6, active.z + fz * 14);
+      look.set(
+        active.x + lfx * 14,
+        active.y + 1.3 + Math.sin(active.pitch || 0) * -6 - Math.sin(orbitPitch) * 8,
+        active.z + lfz * 14
+      );
       fov += 8;
     } else {
-      desired.set(active.x - cfx * 14, active.y + 62, active.z - cfz * 14);
+      const vHeight = clamp(62 - orbitPitch * 32, 24, 90);
+      desired.set(active.x - cfx * 14, active.y + vHeight, active.z - cfz * 14);
       look.set(active.x + fx * 4, active.y, active.z + fz * 4);
       fov = 58;
     }
@@ -1898,12 +2127,19 @@ async function main() {
       return;
     }
 
+    if (!camOrbit.active && camOrbit.returnTimer > 0) {
+      camOrbit.returnTimer = Math.max(0, camOrbit.returnTimer - dt);
+      const u = 1 - camOrbit.returnTimer / camOrbit.returnDur;
+      const ease = 1 - Math.pow(1 - u, 3);
+      camOrbit.yawOffset = camOrbit.returnFromYaw * (1 - ease);
+      camOrbit.pitchOffset = camOrbit.returnFromPitch * (1 - ease);
+    }
     const isPortrait = innerHeight > innerWidth;
     camH += angDiff(camH, active.h) * (1 - Math.exp(-dt * (S.camMode === 1 ? 14 : 3.5)));
     const { desired, look, fov } = getChaseCameraPose(active, isPortrait);
-    const k = S.camMode === 1 ? 1 : 1 - Math.exp(-dt * 9);
+    const k = S.camMode === 1 ? 1 : 1 - Math.exp(-dt * (camOrbit.active ? 18 : 9));
     camPos.lerp(desired, k);
-    camLook.lerp(look, S.camMode === 1 ? 1 : 1 - Math.exp(-dt * 12));
+    camLook.lerp(look, S.camMode === 1 ? 1 : 1 - Math.exp(-dt * (camOrbit.active ? 18 : 12)));
     const gmin = groundH(camPos.x, camPos.z) + 1.0;
     if (camPos.y < gmin) camPos.y = gmin;
     camera.position.copy(camPos);
@@ -2047,7 +2283,7 @@ async function main() {
     }
 
     // フリードライブ HUD
-    drawSpeedo(Math.abs(S.speed) * 3.6, 0);
+    drawSpeedo(Math.abs(S.speed) * 3.6, S.miniTurboLevel);
     $('time').textContent = fmt(S.time);
     $('prog').textContent = `${S.stamps} / ${SPOTS.length}`;
     let tgt = null, bd = 1e12;
@@ -2088,7 +2324,7 @@ async function main() {
     if (ctrlMode === 'tour' && $('tour-steer-ui')) {
       const ui = $('tour-steer-ui');
       ui.classList.toggle('active', tourInput.active || Math.abs(S.steer) > 0.05);
-      ui.classList.toggle('drifting', tourInput.drift);
+      ui.classList.toggle('drifting', tourInput.drift || S.driftActive > 0);
       $('tour-steer-thumb').style.transform = `translateX(${(S.steer * 52).toFixed(1)}px)`;
     }
 
@@ -2126,12 +2362,14 @@ async function main() {
             finishOpeningToCountdown();
           }
         } else if (race.state === 'COUNTDOWN') {
-          const inp = gatherControlInput(race.player.speed, dt);
+          const curSpd = Math.max(Math.abs(race.player.speed), Math.hypot(race.player.vx, race.player.vz));
+          const inp = gatherControlInput(curSpd, dt);
           race.update(dt, inp, world, Math.min(rawDt, 1.0));
         } else {
           const sub = 2;
           for (let i = 0; i < sub; i++) {
-            const inp = gatherControlInput(race.player.speed, dt / sub);
+            const curSpd = Math.max(Math.abs(race.player.speed), Math.hypot(race.player.vx, race.player.vz));
+            const inp = gatherControlInput(curSpd, dt / sub);
             race.update(dt / sub, inp, world);
             itemUsePending = false;
           }
@@ -2163,6 +2401,7 @@ async function main() {
       }
     }
 
+    syncCamPadUI();
     stepParticles(dt);
     if (playMode === 'freedrive' && screenState === 'playing') updateCar();
     updateCamera(dt);
@@ -2180,7 +2419,7 @@ async function main() {
   frame();
   window.__game = {
     S, race, commentary, online, world, scene, renderer, camera,
-    keys, touchInput, tourInput, TOUR_CFG,
+    keys, touchInput, tourInput, TOUR_CFG, camOrbit, resetCamOrbit, releaseCamOrbit, isCamPadPlayable,
     get playMode() { return playMode; },
     get screenState() { return screenState; },
     get selectedCourseId() { return selectedCourseId; },

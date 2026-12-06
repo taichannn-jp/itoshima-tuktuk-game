@@ -267,6 +267,15 @@
   #tour-drift-badge{font-size:10px;font-weight:bold;letter-spacing:.08em;padding:2px 8px;border-radius:999px;background:rgba(255,95,120,.9);color:#fff;opacity:0;transform:scale(.9);transition:opacity .12s,transform .12s}
   #tour-steer-ui.drifting #tour-drift-badge{opacity:1;transform:scale(1)}
 
+  /* 視点ドラッグパッド（スマホ・PC共通、プレイ中のみ表示） */
+  #cam-pad{position:fixed;right:18px;bottom:170px;width:68px;height:68px;border-radius:50%;background:rgba(16,18,36,.68);border:2px solid rgba(255,255,255,.68);box-shadow:0 4px 14px rgba(0,0,0,.42);backdrop-filter:blur(4px);display:none;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;cursor:grab;z-index:12;user-select:none;-webkit-user-select:none;transition:border-color .12s,background .12s,box-shadow .12s}
+  body.play-active #cam-pad{display:flex}
+  #cam-pad.active{cursor:grabbing;border-color:#ffd23f;background:rgba(255,210,63,.22);box-shadow:0 0 18px rgba(255,210,63,.45),0 4px 14px rgba(0,0,0,.45)}
+  #cam-pad-ring{position:relative;width:40px;height:40px;border-radius:50%;border:1px dashed rgba(255,255,255,.38);display:flex;align-items:center;justify-content:center;pointer-events:none}
+  #cam-pad-knob{width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.22);border:1.5px solid rgba(255,255,255,.85);display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;pointer-events:none;transition:background .1s,border-color .1s}
+  #cam-pad.active #cam-pad-knob{background:rgba(255,210,63,.85);border-color:#fff}
+  #cam-pad-label{font-size:9px;font-weight:bold;letter-spacing:.04em;color:rgba(255,255,255,.86);margin-top:2px;line-height:1;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+
   /* モバイル／狭幅／粗ポインタ環境向けレイアウト */
   @media (max-width:900px), (max-height:520px), (pointer:coarse) {
     #help{display:none}
@@ -275,6 +284,7 @@
     #touch-controls{display:block}
     #spdwrap{left:50%;right:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%)}
     #tour-steer-ui{bottom:calc(162px + env(safe-area-inset-bottom,0px))}
+    #cam-pad{right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(142px + env(safe-area-inset-bottom,0px));width:62px;height:62px}
   }
   @media (max-width:820px) and (min-width:521px) and (min-height:521px) {
     #minimap{width:140px;height:140px}
@@ -315,6 +325,10 @@
     #spdwrap{left:50%;right:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%)}
     #spd{width:90px;height:57px;display:block}
     #tour-steer-ui{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+    #cam-pad{right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(134px + env(safe-area-inset-bottom,0px));width:60px;height:60px}
+    #cam-pad-ring{width:34px;height:34px}
+    #cam-pad-knob{width:20px;height:20px;font-size:10px}
+    #cam-pad-label{font-size:8px}
     #touch-left{left:calc(10px + env(safe-area-inset-left,0px));gap:6px}
     #touch-right{right:calc(10px + env(safe-area-inset-right,0px));gap:6px}
     #touch-right .pedal-row{gap:6px}
@@ -364,6 +378,10 @@
     #spdwrap{left:50%;right:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));transform:translateX(-50%)}
     #spd{width:106px;height:68px;display:block}
     #tour-steer-ui{bottom:calc(80px + env(safe-area-inset-bottom,0px))}
+    #cam-pad{right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(120px + env(safe-area-inset-bottom,0px));width:54px;height:54px}
+    #cam-pad-ring{width:30px;height:30px}
+    #cam-pad-knob{width:18px;height:18px;font-size:9px}
+    #cam-pad-label{font-size:7.5px;margin-top:1px}
     #touch-left{left:calc(14px + env(safe-area-inset-left,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px))}
     #touch-right{right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));gap:6px}
     .steer-btn{width:64px;height:62px;font-size:22px}
@@ -468,6 +486,10 @@
   <div id="help">視点: <span id="camname">追従</span><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>/矢印 運転　<kbd>Space</kbd> ドリフト　<kbd>H</kbd> ホーン<br><kbd>Shift</kbd>/<kbd>L</kbd> アイテム　<kbd>C</kbd> カメラ　<kbd>R</kbd> 復帰　<kbd>M</kbd> 音</div>
   <div id="util-btns">
     <button id="btn-settings" class="util-btn" type="button" aria-label="設定">⚙</button>
+  </div>
+  <div id="cam-pad" role="application" aria-label="視点ドラッグ" title="ドラッグで視点回転">
+    <div id="cam-pad-ring"><div id="cam-pad-knob">🎥</div></div>
+    <div id="cam-pad-label">視点</div>
   </div>
   <div id="touch-controls">
     <div id="touch-left">
